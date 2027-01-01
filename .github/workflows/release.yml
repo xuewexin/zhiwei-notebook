@@ -1,0 +1,307 @@
+name: Build & Release
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      version_type:
+        description: '自动递增版本号类型（当未填写 custom_version 时生效）'
+        type: choice
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
+      custom_version:
+        description: '手动指定版本号（例如 1.7.0，不带 v；留空则自动递增）'
+        type: string
+        required: false
+        default: ''
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare Version & Run Checks
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+      version_code: ${{ steps.ver.outputs.version_code }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Calculate next version
+        id: ver
+        shell: bash
+        env:
+          INPUT_TYPE: ${{ github.event.inputs.version_type }}
+          INPUT_CUSTOM: ${{ github.event.inputs.custom_version }}
+        run: |
+          set -euo pipefail
+
+          # Ensure we see all remote tags
+          git fetch --tags --force
+
+          LATEST_TAG=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1 || true)
+          PKG_VER=$(node -p "require('./package.json').version")
+          BASE_VER="${LATEST_TAG#v}"
+          if [ -z "$BASE_VER" ]; then
+            BASE_VER="$PKG_VER"
+          fi
+
+          # Prefer higher version between latest tag and package.json
+          HIGHEST=$(printf '%s\n%s\n' "$BASE_VER" "$PKG_VER" | sort -V | tail -n 1)
+
+          if [ -n "$INPUT_CUSTOM" ]; then
+            NEXT_VER="${INPUT_CUSTOM#v}"
+            if ! [[ "$NEXT_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "Invalid custom_version: $INPUT_CUSTOM (expected x.y.z)"
+              exit 1
+            fi
+          else
+            IFS='.' read -r MAJOR MINOR PATCH <<< "$HIGHEST"
+            BUMP_TYPE="${INPUT_TYPE:-patch}"
+            case "$BUMP_TYPE" in
+              major)
+                MAJOR=$((MAJOR + 1))
+                MINOR=0
+                PATCH=0
+                ;;
+              minor)
+                MINOR=$((MINOR + 1))
+                PATCH=0
+                ;;
+              *)
+                PATCH=$((PATCH + 1))
+                ;;
+            esac
+            NEXT_VER="${MAJOR}.${MINOR}.${PATCH}"
+          fi
+
+          # Compute a strictly increasing integer versionCode for Android/iOS
+          BASE_CODE=$(grep -oE 'versionCode\s+[0-9]+' android/app/build.gradle | grep -oE '[0-9]+' | head -n 1 || echo "16")
+          RELEASE_TAG_COUNT=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' | wc -l | tr -d ' ')
+          RUN_NUMBER="${GITHUB_RUN_NUMBER:-1}"
+          VERSION_CODE=$((BASE_CODE + RELEASE_TAG_COUNT + RUN_NUMBER))
+
+          echo "version=${NEXT_VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${NEXT_VER}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+
+          echo "Latest tag: ${LATEST_TAG:-none}"
+          echo "package.json: ${PKG_VER}"
+          echo "Next release: v${NEXT_VER} (versionCode: ${VERSION_CODE})"
+
+      - name: Install dependencies
+        run: npm ci --replace-registry-host=always --registry=https://registry.npmjs.org
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Verify web build
+        run: npm run build
+
+  build-windows:
+    name: Build Windows (EXE & Portable ZIP)
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Set up .NET 9
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Apply version
+        shell: pwsh
+        run: node .github/scripts/set-version.mjs "${{ needs.prepare.outputs.version }}" "${{ needs.prepare.outputs.version_code }}"
+
+      - name: Install dependencies & build web dist
+        run: |
+          npm ci --replace-registry-host=always --registry=https://registry.npmjs.org
+          npm run build
+
+      - name: Package dist.zip & publish Windows app
+        shell: pwsh
+        run: |
+          $version = "${{ needs.prepare.outputs.version }}"
+          Compress-Archive -Path dist\* -DestinationPath windows-app\dist.zip -Force
+          dotnet publish windows-app\ZhiWeiNote.csproj -c Release -r win-x64 --self-contained false -o out\win
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          Copy-Item "out\win\知微错题.exe" "release\zhiwei-notebook-v${version}-windows.exe" -Force
+          Compress-Archive -Path out\win\* -DestinationPath "release\zhiwei-notebook-v${version}-windows-portable.zip" -Force
+          Get-ChildItem release
+
+      - name: Upload Windows assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-assets
+          path: release/*
+          retention-days: 7
+
+  build-android:
+    name: Build Android APK
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Apply version
+        run: node .github/scripts/set-version.mjs "${{ needs.prepare.outputs.version }}" "${{ needs.prepare.outputs.version_code }}"
+
+      - name: Install dependencies & build web dist
+        run: |
+          npm ci --replace-registry-host=always --registry=https://registry.npmjs.org
+          npm run build
+
+      - name: Sync Capacitor Android
+        run: npx cap sync android
+
+      - name: Build signed release APK
+        run: |
+          VERSION="${{ needs.prepare.outputs.version }}"
+          chmod +x android/gradlew
+          cd android
+          ./gradlew assembleRelease --no-daemon
+          cd ..
+          mkdir -p release
+          cp android/app/build/outputs/apk/release/app-release.apk "release/zhiwei-notebook-v${VERSION}-android.apk"
+          ls -lh release
+
+      - name: Upload Android assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-assets
+          path: release/*
+          retention-days: 7
+
+  build-ios:
+    name: Build iPad / iOS IPA & Xcode Project
+    needs: prepare
+    runs-on: macos-14
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Apply version
+        run: node .github/scripts/set-version.mjs "${{ needs.prepare.outputs.version }}" "${{ needs.prepare.outputs.version_code }}"
+
+      - name: Install dependencies & build web dist
+        run: |
+          npm ci --replace-registry-host=always --registry=https://registry.npmjs.org
+          npm run build
+
+      - name: Sync Capacitor iOS
+        run: npx cap sync ios
+
+      - name: Package Xcode project ZIP
+        run: |
+          VERSION="${{ needs.prepare.outputs.version }}"
+          mkdir -p release
+          zip -r "release/zhiwei-notebook-v${VERSION}-ios-xcode-project.zip" ios \
+            -x "ios/App/derived_data/*" "ios/App/build/*" "ios/App/Pods/*" "ios/App/.build/*" "*.xcuserdata*"
+          ls -lh release
+
+      - name: Build Xcode App (unsigned)
+        run: |
+          VERSION="${{ needs.prepare.outputs.version }}"
+          VERSION_CODE="${{ needs.prepare.outputs.version_code }}"
+          cd ios/App
+          xcodebuild -project App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath derived_data \
+            MARKETING_VERSION="${VERSION}" \
+            CURRENT_PROJECT_VERSION="${VERSION_CODE}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_STYLE=Manual \
+            build
+
+      - name: Package Payload to IPA
+        run: |
+          VERSION="${{ needs.prepare.outputs.version }}"
+          mkdir -p build/Payload release
+          APP_PATH=$(find ios/App/derived_data/Build/Products -name "*.app" -type d | head -n 1)
+          echo "Found app at: $APP_PATH"
+          cp -r "$APP_PATH" build/Payload/
+          (cd build && zip -r "../release/zhiwei-notebook-v${VERSION}-ipad.ipa" Payload)
+          ls -lh release
+
+      - name: Upload iOS assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-assets
+          path: release/*
+          retention-days: 7
+
+  release:
+    name: Publish GitHub Release
+    needs: [prepare, build-windows, build-android, build-ios]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: List release assets
+        run: ls -lh release-assets
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          name: 知微错题 ${{ needs.prepare.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          make_latest: 'true'
+          files: release-assets/*
