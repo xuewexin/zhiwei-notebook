@@ -1,3 +1,7 @@
+import { selectQuestions, type BankSort, type TypeFilter } from './services/questionBank';
+import { appStorage, isDemo } from './services/appStorage';
+import { StudyTools } from './components/StudyTools';
+import { dayKey } from './shared/review.js';
 import React, { useState, useEffect, useMemo } from 'react';
 const CapApp = typeof window !== 'undefined' ? (window as any).Capacitor?.Plugins?.App : null;
 const StatusBar = typeof window !== 'undefined' ? (window as any).Capacitor?.Plugins?.StatusBar : null;
@@ -15,14 +19,13 @@ import {
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
-  Brain,
-  Sparkles,
+  CalendarCheck,
   ArrowUpCircle,
   User,
   CloudOff
 } from 'lucide-react';
 import { Folder, Question, GitStatus, MasteryStatus } from './types';
-import { api, isNativePlatform } from './api/client';
+import { api } from './api/client';
 import { Sidebar } from './components/Sidebar';
 import { FolderGrid } from './components/FolderGrid';
 import { QuestionList } from './components/QuestionList';
@@ -38,18 +41,35 @@ import { ReviewSessionView } from './components/ReviewSessionView';
 import { OnboardingTutorialModal, ONBOARDING_STORAGE_KEY } from './components/OnboardingTutorialModal';
 import { reviewService, ReviewSettings } from './services/reviewService';
 import { checkForUpdates, UpdateInfo, CURRENT_VERSION } from './services/updateService';
-import { settingsService, ThemeColorKey, BackgroundConfig, UserProfile, THEME_PALETTES } from './services/settingsService';
+import { getAppearance, settingsService, ThemeColorKey, BackgroundConfig, UserProfile, THEME_PALETTES } from './services/settingsService';
 
 export const App: React.FC = () => {
   const [folders, setFolders] = useState<Folder[]>([]);
+  const [bankLoaded, setBankLoaded] = useState(false);
   const [allQuestions, setAllQuestions] = useState<Question[]>([]); // Global questions for stable sidebar badges
-  const [questions, setQuestions] = useState<Question[]>([]);       // Current filtered view questions
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
+  const [bankSort, setBankSort] = useState<BankSort>('recent');
+  const workspaceRef = React.useRef<HTMLDivElement>(null);
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isDesktopSidebarCollapsed, setIsDesktopSidebarCollapsed] = useState(false);
+  const [wideLayout, setWideLayout] = useState(() => window.matchMedia('(min-width: 48rem)').matches);
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 48rem)');
+    const onLayoutChange = () => {
+      setWideLayout(media.matches);
+      setIsMobileSidebarOpen(false);
+      setIsMobileSearchOpen(false);
+    };
+    media.addEventListener('change', onLayoutChange);
+    return () => media.removeEventListener('change', onLayoutChange);
+  }, []);
   const [selectedQuestionId, setSelectedQuestionId] = useState<string | null>(() => {
     try {
-      return localStorage.getItem('last_active_question_id');
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('question')) return params.get('question');
+      if (params.has('tab')) return null;
+      return appStorage.getItem('last_active_question_id');
     } catch {
       return null;
     }
@@ -58,7 +78,7 @@ export const App: React.FC = () => {
     try {
       const qId = new URLSearchParams(window.location.search).get('question');
       if (qId) {
-        const raw = localStorage.getItem('zhiwei_questions_clean_v2');
+        const raw = appStorage.getItem('zhiwei_questions_clean_v2');
         if (raw) {
           const qs = JSON.parse(raw);
           const found = qs.find((item: any) => item.id === qId);
@@ -78,30 +98,30 @@ export const App: React.FC = () => {
     } catch {}
     return 'folders';
   });
-  const [isReviewOnly, setIsReviewOnly] = useState(false);
   const [isReviewSessionActive, setIsReviewSessionActive] = useState(false);
-  const [isProfileView, setIsProfileView] = useState(false);
   const [themeKey, setThemeKey] = useState<ThemeColorKey>(() => settingsService.getThemeColor());
   const currentTheme = THEME_PALETTES[themeKey] || THEME_PALETTES.blue;
   const [bgConfig, setBgConfig] = useState<BackgroundConfig>(() => settingsService.getBackground());
   const [userProfile, setUserProfile] = useState<UserProfile>(() => settingsService.getProfile());
   const [isGitNotConfiguredNoticeOpen, setIsGitNotConfiguredNoticeOpen] = useState(false);
 
-  // Sync mobileTab with review and profile modes
   useEffect(() => {
-    if (mobileTab === 'profile') {
-      setIsProfileView(true);
-      setIsReviewOnly(false);
-      setIsReviewSessionActive(false);
-    } else if (mobileTab === 'review') {
-      setIsReviewOnly(true);
-      setIsProfileView(false);
-    } else {
-      setIsProfileView(false);
-      setIsReviewOnly(false);
-      setIsReviewSessionActive(false);
-    }
+    if (mobileTab !== 'review') setIsReviewSessionActive(false);
   }, [mobileTab]);
+
+  const [appearance, setAppearance] = useState(getAppearance);
+  React.useLayoutEffect(() => {
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const update = () => {
+      const dark = appearance === 'system' ? media.matches : appearance === 'dark';
+      document.documentElement.classList.toggle('dark', dark);
+    };
+    update();
+    if (appearance === 'system') {
+      media.addEventListener('change', update);
+      return () => media.removeEventListener('change', update);
+    }
+  }, [appearance]);
 
   // Apply active theme color
   useEffect(() => {
@@ -115,7 +135,7 @@ export const App: React.FC = () => {
   // Modals
   const [isOnboardingOpen, setIsOnboardingOpen] = useState<boolean>(() => {
     try {
-      return !localStorage.getItem(ONBOARDING_STORAGE_KEY);
+      return !appStorage.getItem(ONBOARDING_STORAGE_KEY);
     } catch {
       return false;
     }
@@ -196,8 +216,8 @@ export const App: React.FC = () => {
   useEffect(() => {
     // Guarantee clean cache on version upgrade across mobile APK and WebView2
     try {
-      const savedVersion = localStorage.getItem('zhiwei_installed_version');
-      if (savedVersion !== CURRENT_VERSION) {
+      const savedVersion = appStorage.getItem('zhiwei_installed_version');
+      if (!isDemo && savedVersion !== CURRENT_VERSION) {
         if ('serviceWorker' in navigator) {
           navigator.serviceWorker.getRegistrations().then(regs => {
             for (const r of regs) r.unregister();
@@ -208,7 +228,7 @@ export const App: React.FC = () => {
             for (const k of keys) caches.delete(k);
           });
         }
-        localStorage.setItem('zhiwei_installed_version', CURRENT_VERSION);
+        appStorage.setItem('zhiwei_installed_version', CURRENT_VERSION);
       }
     } catch {}
 
@@ -226,6 +246,7 @@ export const App: React.FC = () => {
 
   // Auto check for updates on startup (after 2.8s calm delay)
   useEffect(() => {
+    if (isDemo) return;
     const timer = setTimeout(async () => {
       try {
         const res = await checkForUpdates({ checkIgnored: true });
@@ -275,7 +296,6 @@ export const App: React.FC = () => {
   useEffect(() => {
     loadFolders();
     loadAllQuestions();
-    loadQuestions();
     loadGitStatus();
   }, []);
 
@@ -299,11 +319,16 @@ export const App: React.FC = () => {
     try {
       if (CapApp?.addListener) {
         backHandler = CapApp.addListener('backButton', () => {
+        const guide = document.querySelector<HTMLDialogElement>('dialog[data-zw-feature-guide-open]');
+        if (guide?.open) {
+          guide.querySelector<HTMLButtonElement>('[aria-label="关闭教程"]')?.click();
+          return;
+        }
         // Priority 0: Close Onboarding Tutorial Modal
         if (isOnboardingOpen) {
           setIsOnboardingOpen(false);
           try {
-            localStorage.setItem(ONBOARDING_STORAGE_KEY, 'true');
+            appStorage.setItem(ONBOARDING_STORAGE_KEY, 'true');
           } catch {}
           return;
         }
@@ -338,13 +363,11 @@ export const App: React.FC = () => {
           handleSelectQuestion(null);
           return;
         }
-        // Priority 5.2: Exit Profile View
-        if (isProfileView) {
-          setMobileTab('folders');
+        if (isReviewSessionActive) {
+          setIsReviewSessionActive(false);
           return;
         }
-        // Priority 5.5: Exit review-only mode
-        if (isReviewOnly) {
+        if (mobileTab === 'profile' || mobileTab === 'review') {
           setMobileTab('folders');
           return;
         }
@@ -373,7 +396,7 @@ export const App: React.FC = () => {
         backHandler.remove();
       }
     };
-  }, [isOnboardingOpen, viewerImageUrl, isQuestionModalOpen, isGitModalOpen, isMobileSidebarOpen, isMobileSearchOpen, selectedQuestion, isReviewOnly, currentFolderId]);
+  }, [isOnboardingOpen, viewerImageUrl, isQuestionModalOpen, isGitModalOpen, isMobileSidebarOpen, isMobileSearchOpen, selectedQuestion, mobileTab, isReviewSessionActive, currentFolderId]);
 
   const loadFolders = async () => {
     try {
@@ -389,22 +412,9 @@ export const App: React.FC = () => {
     try {
       const data = await api.getQuestions({});
       setAllQuestions(Array.isArray(data) ? data : []);
+      setBankLoaded(true);
     } catch (e) {
       console.error('加载全部错题失败:', e);
-    }
-  };
-
-  const loadQuestions = async () => {
-    try {
-      const data = await api.getQuestions({
-        folderId: currentFolderId || undefined,
-        search: searchQuery || undefined,
-        mastery: selectedMastery || undefined
-      });
-      setQuestions(Array.isArray(data) ? data : []);
-    } catch (e) {
-      console.error('加载错题失败:', e);
-      setQuestions([]);
     }
   };
 
@@ -417,10 +427,14 @@ export const App: React.FC = () => {
     }
   };
 
-  // Reload questions when folder, search, or mastery filter changes
+  React.useLayoutEffect(() => {
+    workspaceRef.current?.scrollTo(0, 0);
+  }, [mobileTab, currentFolderId, selectedMastery, isReviewSessionActive]);
+
+  // A new scope starts with all types. Returning from a detail keeps the filters.
   useEffect(() => {
-    loadQuestions();
-  }, [currentFolderId, searchQuery, selectedMastery]);
+    setTypeFilter('all');
+  }, [currentFolderId, selectedMastery, mobileTab]);
 
   const handleCreateFolder = async (folderData: Partial<Folder>) => {
     try {
@@ -457,12 +471,21 @@ export const App: React.FC = () => {
       if (currentFolderId && deletedSet.has(currentFolderId)) {
         setCurrentFolderId(null);
       }
-      loadQuestions();
+      await loadAllQuestions();
       setTimeout(loadGitStatus, 800);
       setTimeout(loadGitStatus, 3200);
     } catch (e: any) {
       alert('删除文件夹失败: ' + e.message);
     }
+  };
+
+  const openSyncSettings = () => {
+    if (isDemo) {
+      setSyncNotice('请退出演示后再设置同步');
+      setTimeout(() => setSyncNotice(null), 3000);
+      return;
+    }
+    setIsGitModalOpen(true);
   };
 
   const handleQuickSync = async () => {
@@ -478,7 +501,6 @@ export const App: React.FC = () => {
         setSyncNotice('云端同步成功！已更新最新数据');
         loadFolders();
         loadAllQuestions();
-        loadQuestions();
         loadGitStatus();
       } else {
         setSyncNotice('同步遇到问题，请检查仓库配置');
@@ -505,7 +527,6 @@ export const App: React.FC = () => {
         setSyncNotice('云端拉取完成！已获取最新数据');
         loadFolders();
         loadAllQuestions();
-        loadQuestions();
         loadGitStatus();
       } else {
         setSyncNotice('拉取提示: ' + (res.message || ''));
@@ -547,17 +568,16 @@ export const App: React.FC = () => {
     setSelectedQuestion(q);
     try {
       if (q) {
-        localStorage.setItem('last_active_question_id', q.id);
+        appStorage.setItem('last_active_question_id', q.id);
         setSelectedQuestionId(q.id);
       } else {
-        localStorage.removeItem('last_active_question_id');
+        appStorage.removeItem('last_active_question_id');
         setSelectedQuestionId(null);
       }
     } catch {}
   };
 
   const handleQuestionCreated = (newQ: Question) => {
-    setQuestions(prev => [newQ, ...prev]);
     setAllQuestions(prev => [newQ, ...prev]);
     handleSelectQuestion(newQ);
     setTimeout(loadGitStatus, 800);
@@ -565,13 +585,9 @@ export const App: React.FC = () => {
   };
 
   const handleQuestionUpdated = (updatedQ: Question) => {
-    setQuestions(prev => prev.map(q => q.id === updatedQ.id ? updatedQ : q));
     setAllQuestions(prev => prev.map(q => q.id === updatedQ.id ? updatedQ : q));
-    setSelectedQuestion(updatedQ);
-    try {
-      localStorage.setItem('last_active_question_id', updatedQ.id);
-      setSelectedQuestionId(updatedQ.id);
-    } catch {}
+    // Updating a rating or a list item must not navigate to its detail view.
+    setSelectedQuestion(current => current?.id === updatedQ.id ? updatedQ : current);
     setTimeout(loadGitStatus, 800);
     setTimeout(loadGitStatus, 3200);
   };
@@ -579,7 +595,6 @@ export const App: React.FC = () => {
   const handleQuestionDeleted = async (id: string) => {
     try {
       await api.deleteQuestion(id);
-      setQuestions(prev => prev.filter(q => q.id !== id));
       setAllQuestions(prev => prev.filter(q => q.id !== id));
       handleSelectQuestion(null);
       setTimeout(loadGitStatus, 800);
@@ -594,23 +609,72 @@ export const App: React.FC = () => {
   // Ebbinghaus Daily Review Settings & Memory Curve calculations
   const [reviewSettings, setReviewSettings] = useState<ReviewSettings>(() => reviewService.getReviewSettings());
 
-  const dailyReviewResult = useMemo(() => {
-    return reviewService.getDailyReviewQuestions(allQuestions, reviewSettings);
-  }, [allQuestions, reviewSettings]);
+  const [reviewDay, setReviewDay] = useState(() => dayKey(new Date()));
+  const [extraQuota, setExtraQuota] = useState(0);
+  useEffect(() => {
+    const refreshDay = () => {
+      const today = dayKey(new Date());
+      if (today !== reviewDay) {
+        setReviewDay(today);
+        setExtraQuota(0);
+      }
+    };
+    const timer = window.setInterval(refreshDay, 30000);
+    document.addEventListener('visibilitychange', refreshDay);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshDay);
+    };
+  }, [reviewDay]);
 
+  const dailyReviewResult = useMemo(() => {
+    return reviewService.getDailyReviewQuestions(allQuestions, {
+      ...reviewSettings, dailyQuota: reviewSettings.dailyQuota + extraQuota
+    });
+  }, [allQuestions, reviewSettings, reviewDay, extraQuota]);
+
+  const weekPlan = useMemo(() => dailyReviewResult.forecast(), [dailyReviewResult]);
   const dueTodayQuestions = dailyReviewResult.reviewQuestions;
-  const dueTodayCount = dueTodayQuestions.length;
   const remainingReviewCount = useMemo(() => {
     return reviewService.getRemainingDueCount(dueTodayQuestions);
-  }, [dueTodayQuestions, questions, allQuestions]);
+  }, [dueTodayQuestions]);
 
-  // Final filtered questions to display
-  const displayQuestions = isReviewOnly
-    ? dueTodayQuestions.filter(q => !searchQuery || q.title?.toLowerCase().includes(searchQuery.toLowerCase()) || q.content?.toLowerCase().includes(searchQuery.toLowerCase()))
-    : questions;
+  const displayQuestions = useMemo(() => selectQuestions(allQuestions, folders, {
+    folderId: currentFolderId, mastery: selectedMastery, search: searchQuery,
+    type: typeFilter, sort: bankSort,
+  }), [allQuestions, folders, currentFolderId, selectedMastery, searchQuery, typeFilter, bankSort, reviewDay]);
+
+  const showOverview = !selectedQuestion && mobileTab === 'folders' && !currentFolderId && !selectedMastery && !searchQuery.trim();
+  const startFromHome = () => {
+    setMobileTab('review');
+    setIsReviewSessionActive(remainingReviewCount > 0);
+  };
+
+  const canSearch = !selectedQuestion && (mobileTab === 'folders' || mobileTab === 'questions');
+  const activePageTitle = canSearch && searchQuery.trim()
+    ? '搜索结果'
+    : selectedQuestion
+    ? (selectedQuestion.title || '错题详情')
+    : mobileTab === 'profile'
+    ? '个人主页'
+    : mobileTab === 'review'
+    ? '今日复盘'
+    : currentFolder
+    ? currentFolder.name
+    : selectedMastery
+    ? (selectedMastery === 'mastered' ? '已掌握错题' : selectedMastery === 'reviewing' ? '攻克中错题' : '未掌握错题')
+    : mobileTab === 'questions'
+    ? '全部错题'
+    : '学习首页';
+
+  const activePageMeta = selectedQuestion || isReviewSessionActive || mobileTab === 'profile'
+    ? ''
+    : mobileTab === 'review'
+    ? `待复盘 ${remainingReviewCount} 题`
+    : `${displayQuestions.length} 题`;
 
   return (
-    <div className="flex h-screen w-screen bg-slate-100/70 dark:bg-slate-950 overflow-hidden text-slate-800 dark:text-slate-100 font-sans pb-[env(safe-area-inset-bottom,0px)] relative">
+    <div className="flex h-screen w-screen bg-[#f7f6f2] dark:bg-slate-950 overflow-hidden text-slate-800 dark:text-slate-100 font-sans pb-[env(safe-area-inset-bottom,0px)] relative">
       {/* Optional Custom Background Wallpaper */}
       {bgConfig.imageUrl && (
         <div 
@@ -623,27 +687,35 @@ export const App: React.FC = () => {
       )}
 
       {/* 1. Sleek Left Sidebar with stable global counts and mobile drawer */}
-      {!isDesktopSidebarCollapsed && (
+      {(wideLayout ? !isDesktopSidebarCollapsed : isMobileSidebarOpen) && (
         <Sidebar
+          atHome={showOverview}
+          dueTodayCount={remainingReviewCount}
           folders={folders}
           allQuestions={allQuestions}
           currentFolderId={currentFolderId}
-          selectedMastery={selectedMastery}
+          selectedMastery={mobileTab === 'review' ? 'due_today' : selectedMastery}
           gitStatus={gitStatus}
           onSelectFolder={(fId) => {
             setMobileTab('folders');
-            setIsReviewOnly(false);
+            setIsReviewSessionActive(false);
+            setTypeFilter('all');
+            setSearchQuery('');
             setCurrentFolderId(fId);
+            setSelectedMastery(null);
             handleSelectQuestion(null);
           }}
           onSelectMastery={(m) => {
-            setMobileTab('questions');
-            setIsReviewOnly(false);
-            setSelectedMastery(m);
+            setSearchQuery('');
+            setTypeFilter('all');
+            setMobileTab(m === 'due_today' ? 'review' : 'questions');
+            setIsReviewSessionActive(false);
+            setCurrentFolderId(null);
+            setSelectedMastery(m === 'due_today' ? null : m);
             handleSelectQuestion(null);
           }}
           onOpenCreateQuestion={() => setIsQuestionModalOpen(true)}
-          onOpenGitModal={() => setIsGitModalOpen(true)}
+          onOpenGitModal={openSyncSettings}
           isOpen={isMobileSidebarOpen}
           onClose={() => setIsMobileSidebarOpen(false)}
         />
@@ -652,32 +724,32 @@ export const App: React.FC = () => {
       {/* 2. Main Workspace */}
       <main className="flex-1 flex flex-col h-full overflow-hidden">
         {/* Top Header Bar - Optimized for Mobile & Desktop (safe from camera notch/island) */}
-        <header 
-          style={isNativePlatform ? { 
-            paddingTop: 'max(env(safe-area-inset-top, 0px), 42px)',
-            minHeight: '88px',
-            height: 'auto'
-          } : undefined}
-          className="px-3.5 sm:px-6 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 sm:gap-4 shrink-0 shadow-xs h-14 sm:h-16"
+        <header
+          style={{ paddingTop: (window as any).Capacitor?.isNativePlatform?.()
+            ? 'max(env(safe-area-inset-top, 0px), 42px)'
+            : 'env(safe-area-inset-top, 0px)' }}
+          className="relative z-30 min-h-14 box-content px-3.5 sm:px-4 lg:px-6 bg-white/95 dark:bg-slate-900/95 border-b border-slate-200/90 dark:border-slate-800 flex items-center justify-between gap-2 sm:gap-4 shrink-0"
         >
           {/* Mobile Top Header (Hidden on Desktop) */}
-          {isMobileSearchOpen ? (
+          {canSearch && isMobileSearchOpen ? (
             <div className="flex items-center gap-2 w-full md:hidden">
               <div className="flex-1 relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   autoFocus
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="搜索错题标题、知识点、考点..."
-                  className="w-full text-xs pl-8 pr-7 py-2 bg-slate-100 dark:bg-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-100"
+                  aria-label="搜索错题"
+                  placeholder="搜索标题、题干、来源或错因"
+                  className="w-full text-xs pl-8 pr-8 py-2 bg-[#f7f6f2] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:border-blue-500 text-slate-800 dark:text-slate-100"
                 />
                 {searchQuery && (
                   <button
                     type="button"
+                    aria-label="清空搜索"
                     onClick={() => setSearchQuery('')}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-slate-400 p-1"
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 text-xs text-slate-500 p-1.5 cursor-pointer"
                   >
                     ✕
                   </button>
@@ -689,159 +761,181 @@ export const App: React.FC = () => {
                   setIsMobileSearchOpen(false);
                   setSearchQuery('');
                 }}
-                className="text-xs font-semibold text-blue-600 dark:text-blue-400 px-1 py-1 whitespace-nowrap cursor-pointer"
+                className="min-h-[36px] text-xs font-semibold text-blue-600 dark:text-blue-400 px-2 py-1 whitespace-nowrap cursor-pointer"
               >
                 取消
               </button>
             </div>
           ) : (
             <div className="flex items-center justify-between w-full md:hidden">
-              {/* Left: Top-left Drawer Button + Clean Title (No bloated logo or subtitle) */}
-              <div className="flex items-center gap-2.5 min-w-0">
+              {/* Left: Top-left Drawer Button + Clean Title */}
+              <div className="flex items-center gap-1.5 min-w-0">
                 <button
                   type="button"
+                  aria-label="打开学科分类抽屉"
                   onClick={() => setIsMobileSidebarOpen(true)}
-                  className="p-1.5 -ml-1 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl cursor-pointer shrink-0"
+                  className="w-10 h-10 -ml-1.5 inline-flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer shrink-0"
                   title="打开学科分类抽屉"
                 >
                   <Menu className="w-5 h-5" />
                 </button>
-                <div className="flex items-center gap-1.5 min-w-0">
+                <div className="flex items-baseline gap-1.5 min-w-0">
                   <h1 className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                    {selectedQuestion
-                      ? (selectedQuestion.title || '错题详情')
-                      : mobileTab === 'profile'
-                      ? '个人主页'
-                      : mobileTab === 'review'
-                      ? '今日复盘'
-                      : mobileTab === 'folders'
-                      ? (currentFolder ? currentFolder.name : '全部科目')
-                      : (currentFolder ? currentFolder.name : selectedMastery ? (selectedMastery === 'mastered' ? '已掌握错题' : selectedMastery === 'reviewing' ? '攻关中错题' : '未掌握错题') : '全部错题')}
+                    {mobileTab === 'folders' && !currentFolder && !selectedQuestion && !searchQuery.trim()
+                      ? '全部科目'
+                      : activePageTitle}
                   </h1>
-                  {!selectedQuestion && !isReviewSessionActive && (
-                    <span className="text-[11px] font-semibold text-slate-400 shrink-0">
-                      ({mobileTab === 'review' 
-                        ? `待复盘 ${remainingReviewCount} 题` 
-                        : mobileTab === 'folders' 
-                        ? (currentFolder ? `${displayQuestions.length} 题` : `${folders.length} 科目`) 
-                        : `${displayQuestions.length} 题`})
+                  {!selectedQuestion && !isReviewSessionActive && mobileTab !== 'profile' && (
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 shrink-0 tabular-nums">
+                      {mobileTab === 'review'
+                        ? `待复盘 ${remainingReviewCount}`
+                        : mobileTab === 'folders' && !currentFolder && !searchQuery.trim()
+                        ? `${folders.length} 科`
+                        : `${displayQuestions.length} 题`}
                     </span>
                   )}
                 </div>
               </div>
 
-              {/* Right: Quick Search + OneNote Sync */}
-              <div className="flex items-center gap-1.5 shrink-0">
+              {/* Right: Quick Search + Sync */}
+              <div className="flex items-center gap-1 shrink-0">
                 {syncNotice && (
-                  <div className="text-[10px] font-semibold px-2 py-0.5 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-lg animate-fade-in truncate max-w-[95px]">
+                  <div className="text-[10px] font-medium px-2 py-0.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-md truncate max-w-[100px]">
                     {syncNotice}
                   </div>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => setIsMobileSearchOpen(true)}
-                  className="p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl cursor-pointer"
-                  title="搜索错题"
-                >
-                  <Search className="w-4 h-4" />
-                </button>
+                {canSearch && (
+                  <button
+                    type="button"
+                    aria-label="搜索错题"
+                    onClick={() => setIsMobileSearchOpen(true)}
+                    className="w-10 h-10 inline-flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer"
+                    title="搜索错题"
+                  >
+                    <Search className="w-4 h-4" />
+                  </button>
+                )}
 
-                <OneNoteSyncIndicator
-                  gitStatus={gitStatus}
-                  isSyncing={isSyncing}
-                  onSyncNow={handleQuickSync}
-                  onPullNow={handleQuickPull}
-                  onPushNow={handleQuickPush}
-                  onOpenSettings={() => setIsGitModalOpen(true)}
-                />
+                {!isDemo && (
+                  <OneNoteSyncIndicator
+                    gitStatus={gitStatus}
+                    isSyncing={isSyncing}
+                    onSyncNow={handleQuickSync}
+                    onPullNow={handleQuickPull}
+                    onPushNow={handleQuickPush}
+                    onOpenSettings={openSyncSettings}
+                  />
+                )}
               </div>
             </div>
           )}
 
           {/* Desktop/Tablet Header (Hidden on Mobile) */}
-          <div className="hidden md:flex items-center justify-between gap-4 w-full">
-            <div className="flex items-center gap-2">
+          <div className="hidden md:flex items-center justify-between gap-2 lg:gap-4 w-full">
+            {/* Left: Sidebar Toggle + Current View Context Heading */}
+            <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
+                aria-label={isDesktopSidebarCollapsed ? '展开分类侧栏' : '折叠分类侧栏'}
                 onClick={() => setIsDesktopSidebarCollapsed(prev => !prev)}
-                className="p-2 text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                title={isDesktopSidebarCollapsed ? "展开分类侧栏" : "折叠侧栏 (沉浸做题/全屏手写)"}
+                className="w-9 h-9 inline-flex items-center justify-center text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+                title={isDesktopSidebarCollapsed ? '展开分类侧栏' : '折叠侧栏'}
               >
                 {isDesktopSidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
               </button>
-            </div>
 
-            {/* Desktop Search bar */}
-            <div className="flex-1 max-w-md relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="搜索错题标题、考点..."
-                className="w-full text-xs pl-8 pr-4 py-2 bg-slate-100 dark:bg-slate-800 border-transparent focus:border-blue-500 focus:bg-white dark:focus:bg-slate-900 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-100 transition-all"
-              />
-              {searchQuery && (
-                <button
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-600"
-                >
-                  ✕
-                </button>
-              )}
-            </div>
+              <span className="h-4 w-px bg-slate-200 dark:bg-slate-800 shrink-0" />
 
-            {/* Desktop Sync notification pill */}
-            {syncNotice && (
-              <div className="text-xs font-semibold px-2.5 sm:px-3 py-1 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-xl animate-fade-in shadow-xs flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-indigo-500 animate-ping" />
-                <span className="truncate max-w-[120px] sm:max-w-none">{syncNotice}</span>
+              <div className="flex items-baseline gap-2 min-w-0">
+                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate max-w-[220px] lg:max-w-xs">
+                  {activePageTitle}
+                </h2>
+                {activePageMeta && (
+                  <span className="hidden lg:inline text-xs text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                    {activePageMeta}
+                  </span>
+                )}
               </div>
-            )}
+            </div>
 
-            {/* Desktop Right Header Actions */}
-            <div className="flex items-center gap-2.5">
-              <OneNoteSyncIndicator
-                gitStatus={gitStatus}
-                isSyncing={isSyncing}
-                onSyncNow={handleQuickSync}
-                onPullNow={handleQuickPull}
-                onPushNow={handleQuickPush}
-                onOpenSettings={() => setIsGitModalOpen(true)}
-              />
+            {/* Right: Search + Sync + Utilities + Primary Record Action */}
+            <div className="flex items-center gap-1.5 lg:gap-2.5 shrink-0">
+              {syncNotice && (
+                <div role="status" className="absolute z-30 top-full right-4 shadow-sm text-xs font-medium px-2.5 py-1 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-lg truncate max-w-[180px]">
+                  {syncNotice}
+                </div>
+              )}
 
-              <button
-                type="button"
-                onClick={handleManualCheckUpdate}
-                disabled={isCheckingUpdate}
-                className="p-2 text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-all cursor-pointer"
-                title={`检测软件更新 (当前 v${CURRENT_VERSION})`}
-              >
-                <ArrowUpCircle className={`w-4 h-4 ${isCheckingUpdate ? 'animate-spin text-blue-600' : ''}`} />
-              </button>
+              {/* Desktop Search bar */}
+              {canSearch && (
+                <div className="w-36 lg:w-52 xl:w-64 relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    aria-label="搜索错题"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="搜索题目、来源、错因"
+                    className="w-full h-9 text-xs pl-8 pr-7 bg-[#f7f6f2] dark:bg-slate-800/80 border border-slate-200/90 dark:border-slate-700/80 focus:border-blue-500 focus:bg-white dark:focus:bg-slate-900 rounded-lg focus:outline-none text-slate-800 dark:text-slate-100 transition-colors"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      aria-label="清空搜索"
+                      onClick={() => setSearchQuery('')}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+              )}
 
-              {/* Desktop Header User Profile Pill (Avatar + Nickname) */}
+              {!isDemo && (
+                <>
+                  <OneNoteSyncIndicator
+                    gitStatus={gitStatus}
+                    isSyncing={isSyncing}
+                    onSyncNow={handleQuickSync}
+                    onPullNow={handleQuickPull}
+                    onPushNow={handleQuickPush}
+                    onOpenSettings={openSyncSettings}
+                  />
+
+                  <button
+                    type="button"
+                    aria-label="检测软件更新"
+                    onClick={handleManualCheckUpdate}
+                    disabled={isCheckingUpdate}
+                    className="w-9 h-9 inline-flex items-center justify-center text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+                    title={`检测软件更新 (当前 v${CURRENT_VERSION})`}
+                  >
+                    <ArrowUpCircle className={`w-4 h-4 ${isCheckingUpdate ? 'animate-spin text-blue-600' : ''}`} />
+                  </button>
+                </>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
                   handleSelectQuestion(null);
                   setMobileTab(prev => prev === 'profile' ? 'folders' : 'profile');
                 }}
-                className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl transition-all cursor-pointer border ${
+                className={`h-9 flex items-center gap-2 px-1.5 xl:px-2.5 rounded-lg transition-colors cursor-pointer border ${
                   mobileTab === 'profile'
-                    ? 'bg-slate-100 dark:bg-slate-800 font-bold border-slate-300 dark:border-slate-600 shadow-2xs'
-                    : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 border-slate-200 dark:border-slate-700'
+                    ? 'bg-slate-100 dark:bg-slate-800 font-semibold border-slate-300 dark:border-slate-600'
+                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 border-slate-200/90 dark:border-slate-700/80'
                 }`}
-                style={mobileTab === 'profile' ? { color: currentTheme.primary, borderColor: `${currentTheme.primary}50` } : {}}
+                style={mobileTab === 'profile' ? { color: currentTheme.primary, borderColor: `${currentTheme.primary}55` } : {}}
                 title="个人主页与系统设置"
               >
                 <img
                   src={userProfile.avatar || '/app-icon.png'}
-                  alt={userProfile.name}
-                  className="w-5 h-5 rounded-full object-cover ring-1 ring-slate-400/40 shrink-0"
+                  alt={userProfile.name || '知微学者'}
+                  className="w-5 h-5 rounded-full object-cover border border-slate-300/60 dark:border-slate-600 shrink-0"
                 />
-                <span className="text-xs font-bold truncate max-w-[95px]">
+                <span className="hidden xl:inline text-xs font-medium truncate max-w-[84px]">
                   {userProfile.name || '知微学者'}
                 </span>
               </button>
@@ -849,7 +943,7 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setIsQuestionModalOpen(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white rounded-xl shadow-xs hover:opacity-95 transition-all cursor-pointer"
+                className="h-9 flex items-center gap-1.5 px-2 lg:px-3.5 text-xs font-semibold text-white rounded-lg hover:opacity-92 transition-opacity cursor-pointer"
                 style={{ backgroundColor: currentTheme.primary }}
               >
                 <Plus className="w-4 h-4" />
@@ -859,22 +953,48 @@ export const App: React.FC = () => {
           </div>
         </header>
 
+        {isDemo && (
+          <div className="relative flex shrink-0 items-center justify-between gap-1 bg-blue-50 dark:bg-blue-950 px-3 sm:px-6 text-xs text-blue-900 dark:text-blue-100 print:hidden">
+            <span><strong>示例题库</strong> · 修改不保存</span>
+            <div className="flex gap-2 items-center">
+              <button className="min-h-9 px-1 hover:underline" onClick={() => window.location.reload()}>重置</button>
+              <a className="py-2 font-semibold hover:underline" href="?nosplash=1&tab=folders">退出演示</a>
+            </div>
+          </div>
+        )}
+
         {/* Workspace Body: Profile View OR Detail View OR Folders / Questions */}
-        <div className="flex-1 overflow-y-auto p-3 sm:p-6 pb-24 md:pb-6 relative z-10">
+        <div ref={workspaceRef} className="flex-1 overflow-y-auto p-3 sm:p-6 pb-24 md:pb-6 relative z-10">
+          {!isDemo && (mobileTab === 'profile' || (mobileTab === 'folders' && !selectedQuestion && bankLoaded && allQuestions.length === 0)) && (
+            <div className="relative max-w-4xl mx-auto mb-4 flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs dark:border-slate-700 dark:bg-slate-900">
+              <span className="leading-5 text-slate-600 dark:text-slate-300">用示例题试试复盘和组卷，操作不会影响你的题库。</span>
+              <a href="?demo=1" className="shrink-0 py-2 font-semibold text-blue-700 dark:text-blue-300 hover:underline">体验示例题库</a>
+            </div>
+          )}
           {mobileTab === 'profile' ? (
             <UserProfileView
               questions={allQuestions}
               folders={folders}
-              onOpenGitModal={() => setIsGitModalOpen(true)}
+              onOpenGitModal={openSyncSettings}
               onRefreshData={() => {
                 loadFolders();
                 loadAllQuestions();
-                loadQuestions();
               }}
               onCheckUpdate={handleManualCheckUpdate}
               onBackToQuestions={() => setMobileTab('folders')}
               onProfileUpdated={(p) => setUserProfile(p)}
               onBackgroundUpdated={(bg) => setBgConfig(bg)}
+              appearance={appearance}
+              onAppearanceChange={mode => {
+                setAppearance(mode);
+                try {
+                  if (mode === 'system') appStorage.removeItem('theme');
+                  else appStorage.setItem('theme', mode);
+                } catch {
+                  setSyncNotice('外观已切换，本次设置无法保存');
+                  setTimeout(() => setSyncNotice(null), 3000);
+                }
+              }}
               onThemeUpdated={(t) => setThemeKey(t)}
               onOpenTutorial={() => setIsOnboardingOpen(true)}
             />
@@ -899,7 +1019,22 @@ export const App: React.FC = () => {
               currentTheme={currentTheme}
             />
           ) : (
-            <div className="max-w-6xl mx-auto space-y-4 sm:space-y-6">
+            <div className="max-w-5xl mx-auto space-y-5">
+              {mobileTab !== 'review' && (
+                <StudyTools
+                  overview={showOverview && bankLoaded && allQuestions.length > 0 ? {
+                    remaining: remainingReviewCount,
+                    completed: dueTodayQuestions.length - remainingReviewCount,
+                    hasMoreDue: dailyReviewResult.hasMoreDue,
+                    onStart: startFromHome,
+                  } : undefined}
+                  weekPlan={weekPlan}
+                  folders={folders}
+                  questions={allQuestions}
+                  currentFolderId={currentFolderId}
+                  onImported={loadAllQuestions}
+                />
+              )}
               {/* Ebbinghaus Review & Checkin Streak Calendar (when Review Mode is active) */}
               {mobileTab === 'review' && (
                 <ReviewCheckinView
@@ -907,25 +1042,32 @@ export const App: React.FC = () => {
                   reviewQuestions={dueTodayQuestions}
                   folders={folders}
                   allQuestions={allQuestions}
+                  hasMoreDue={dailyReviewResult.hasMoreDue}
+                  onStartExtraPractice={() => {
+                    setExtraQuota(n => Math.max(n, dueTodayQuestions.length - reviewSettings.dailyQuota) + reviewSettings.dailyQuota);
+                    setIsReviewSessionActive(true);
+                  }}
                   onStartReview={() => {
                     setIsReviewSessionActive(true);
                   }}
                   onViewAllQuestions={() => {
                     setMobileTab('questions');
-                    setIsReviewOnly(false);
+                    setSearchQuery('');
+                    setCurrentFolderId(null);
+                    setSelectedMastery(null);
                   }}
                   onQuestionUpdated={handleQuestionUpdated}
                   onSelectQuestion={handleSelectQuestion}
-                  onSettingsChange={setReviewSettings}
+                  onSettingsChange={settings => { setExtraQuota(0); setReviewSettings(settings); }}
                 />
               )}
 
-              {/* 1. GoodNotes Folder Grid Hierarchy (Shown when in 'folders' tab or on desktop) */}
-              {mobileTab !== 'review' && (mobileTab === 'folders' || typeof window === 'undefined' || window.innerWidth >= 768) && (
+              {/* Keep search and the flat list focused on matching questions. */}
+              {mobileTab === 'folders' && !searchQuery.trim() && (
                 <FolderGrid
                   currentFolderId={currentFolderId}
                   folders={folders}
-                  questions={questions}
+                  questions={allQuestions}
                   onSelectFolder={(fId) => setCurrentFolderId(fId)}
                   onCreateFolder={handleCreateFolder}
                   onUpdateFolder={handleUpdateFolder}
@@ -935,9 +1077,20 @@ export const App: React.FC = () => {
 
               {/* 2. Questions in this Category or Flat List */}
               {/* On mobile: if on 'folders' and currentFolderId is null, keep focus on folder covers; otherwise show questions */}
-              {(mobileTab === 'questions' || currentFolderId !== null || (typeof window !== 'undefined' && window.innerWidth >= 768 && mobileTab !== 'review' && mobileTab !== 'profile')) && (
+              {mobileTab !== 'review' && (mobileTab === 'questions' || currentFolderId !== null || wideLayout || !!searchQuery) && (
                 <QuestionList
                   questions={displayQuestions}
+                  typeFilter={typeFilter}
+                  onTypeFilter={setTypeFilter}
+                  sort={bankSort}
+                  onSort={setBankSort}
+                  hasSearch={!!searchQuery.trim() || !!selectedMastery}
+                  onClearFilters={() => {
+                    setSearchQuery('');
+                    setSelectedMastery(null);
+                    setTypeFilter('all');
+                    setBankSort('recent');
+                  }}
                   folders={folders}
                   currentFolderId={currentFolderId}
                   onSelectQuestion={handleSelectQuestion}
@@ -951,33 +1104,36 @@ export const App: React.FC = () => {
         </div>
       </main>
 
-      {/* 3. Mobile Bottom Navigation Bar (5 Streamlined Flagship Tabs) */}
-      {/* Automatically hidden when soft keyboard pops up or when any modal/input is active */}
-      <nav 
-        className={`md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200/80 dark:border-slate-800/80 pb-[max(env(safe-area-inset-bottom,0px),6px)] shadow-[0_-4px_20px_rgba(0,0,0,0.06)] dark:shadow-[0_-4px_20px_rgba(0,0,0,0.3)] transition-all duration-200 ${
+      {/* 3. Mobile Bottom Navigation Bar (5 Streamlined Tabs) */}
+      <nav
+        aria-label="底部主导航"
+        className={`md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200/90 dark:border-slate-800 pb-[max(env(safe-area-inset-bottom,0px),4px)] transition-opacity duration-200 ${
           isKeyboardVisible || isQuestionModalOpen || isGitModalOpen || !!viewerImageUrl || isUpdateModalOpen
             ? 'hidden pointer-events-none'
             : 'block'
         }`}
       >
-        <div className="w-full max-w-md mx-auto grid grid-cols-5 items-center h-16 px-1 relative">
-          {/* Tab 1: 全部科目 (GoodNotes 学科分类) */}
+        <div className="w-full max-w-md mx-auto grid grid-cols-5 items-center h-15 px-1.5">
+          {/* Tab 1: 全部科目 */}
           <button
             type="button"
             onClick={() => {
               setMobileTab('folders');
-              setIsReviewOnly(false);
+              setCurrentFolderId(null);
+              setSearchQuery('');
+              setIsMobileSearchOpen(false);
+              setSelectedMastery(null);
               handleSelectQuestion(null);
             }}
-            className={`col-span-1 flex flex-col items-center justify-center py-1 cursor-pointer transition-all active:scale-92 select-none ${
+            className={`min-h-[48px] col-span-1 flex flex-col items-center justify-center py-1 rounded-lg cursor-pointer transition-colors select-none ${
               mobileTab === 'folders' && !selectedQuestion
-                ? 'font-bold'
-                : 'text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 font-normal'
+                ? 'font-semibold dark:!text-blue-300'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 font-normal'
             }`}
             style={mobileTab === 'folders' && !selectedQuestion ? { color: currentTheme.primary } : {}}
           >
-            <FolderIcon className="w-5 h-5 mb-1" />
-            <span className="text-[10px] sm:text-[11px] tracking-tight whitespace-nowrap">全部科目</span>
+            <FolderIcon className="w-5 h-5 mb-0.5" strokeWidth={1.85} />
+            <span className="text-[11px] leading-tight whitespace-nowrap">科目</span>
           </button>
 
           {/* Tab 2: 全部错题 */}
@@ -985,32 +1141,32 @@ export const App: React.FC = () => {
             type="button"
             onClick={() => {
               setMobileTab('questions');
-              setIsReviewOnly(false);
               handleSelectQuestion(null);
               setCurrentFolderId(null);
               setSelectedMastery(null);
             }}
-            className={`col-span-1 flex flex-col items-center justify-center py-1 cursor-pointer transition-all active:scale-92 select-none ${
+            className={`min-h-[48px] col-span-1 flex flex-col items-center justify-center py-1 rounded-lg cursor-pointer transition-colors select-none ${
               mobileTab === 'questions' && !selectedQuestion
-                ? 'font-bold'
-                : 'text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 font-normal'
+                ? 'font-semibold dark:!text-blue-300'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 font-normal'
             }`}
             style={mobileTab === 'questions' && !selectedQuestion ? { color: currentTheme.primary } : {}}
           >
-            <BookOpen className="w-5 h-5 mb-1" />
-            <span className="text-[10px] sm:text-[11px] tracking-tight whitespace-nowrap">全部错题</span>
+            <BookOpen className="w-5 h-5 mb-0.5" strokeWidth={1.85} />
+            <span className="text-[11px] leading-tight whitespace-nowrap">错题</span>
           </button>
 
-          {/* Center Elevated Floating Plus Button */}
-          <div className="col-span-1 flex items-center justify-center -mt-6">
+          {/* Center Record Action */}
+          <div className="col-span-1 flex items-center justify-center">
             <button
               type="button"
+              aria-label="录入新错题"
               onClick={() => setIsQuestionModalOpen(true)}
-              className="w-13 h-13 rounded-full text-white flex items-center justify-center shadow-lg shadow-blue-900/20 hover:scale-105 active:scale-95 transition-all cursor-pointer ring-4 ring-white dark:ring-slate-900"
+              className="w-11 h-10 rounded-xl text-white flex items-center justify-center hover:opacity-92 transition-opacity cursor-pointer"
               style={{ backgroundColor: currentTheme.primary }}
               title="录入新错题"
             >
-              <Plus className="w-6 h-6" strokeWidth={2.5} />
+              <Plus className="w-5 h-5" strokeWidth={2.25} />
             </button>
           </div>
 
@@ -1020,25 +1176,24 @@ export const App: React.FC = () => {
             onClick={() => {
               setMobileTab('review');
               handleSelectQuestion(null);
-              setIsReviewOnly(true);
               setIsReviewSessionActive(false);
             }}
-            className={`col-span-1 flex flex-col items-center justify-center py-1 cursor-pointer transition-all active:scale-92 select-none relative ${
+            className={`min-h-[48px] col-span-1 flex flex-col items-center justify-center py-1 rounded-lg cursor-pointer transition-colors select-none relative ${
               mobileTab === 'review' && !selectedQuestion && !isReviewSessionActive
-                ? 'font-bold'
-                : 'text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 font-normal'
+                ? 'font-semibold dark:!text-blue-300'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 font-normal'
             }`}
             style={mobileTab === 'review' && !selectedQuestion && !isReviewSessionActive ? { color: currentTheme.primary } : {}}
           >
             <div className="relative">
-              <Brain className="w-5 h-5 mb-1" />
+              <CalendarCheck className="w-5 h-5 mb-0.5" strokeWidth={1.85} />
               {remainingReviewCount > 0 && (
-                <span className="absolute -top-1 -right-2.5 bg-rose-500 text-white text-[9px] font-bold px-1.5 py-0.2 rounded-full min-w-[16px] text-center shadow-xs">
+                <span className="absolute -top-1 -right-2.5 bg-rose-600 text-white text-[9px] font-bold px-1.5 py-0.5 leading-none rounded-full min-w-[16px] text-center tabular-nums">
                   {remainingReviewCount}
                 </span>
               )}
             </div>
-            <span className="text-[10px] sm:text-[11px] tracking-tight whitespace-nowrap">今日复盘</span>
+            <span className="text-[11px] leading-tight whitespace-nowrap">今日复盘</span>
           </button>
 
           {/* Tab 5: 个人主页 */}
@@ -1048,15 +1203,15 @@ export const App: React.FC = () => {
               handleSelectQuestion(null);
               setMobileTab('profile');
             }}
-            className={`col-span-1 flex flex-col items-center justify-center py-1 cursor-pointer transition-all active:scale-92 select-none relative ${
+            className={`min-h-[48px] col-span-1 flex flex-col items-center justify-center py-1 rounded-lg cursor-pointer transition-colors select-none ${
               mobileTab === 'profile'
-                ? 'font-bold'
-                : 'text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 font-normal'
+                ? 'font-semibold dark:!text-blue-300'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 font-normal'
             }`}
             style={mobileTab === 'profile' ? { color: currentTheme.primary } : {}}
           >
-            <User className="w-5 h-5 mb-1" />
-            <span className="text-[10px] sm:text-[11px] tracking-tight whitespace-nowrap">个人主页</span>
+            <User className="w-5 h-5 mb-0.5" strokeWidth={1.85} />
+            <span className="text-[11px] leading-tight whitespace-nowrap">我的</span>
           </button>
         </div>
       </nav>
@@ -1077,7 +1232,6 @@ export const App: React.FC = () => {
         onClose={() => setIsGitModalOpen(false)}
         onSyncSuccess={() => {
           loadFolders();
-          loadQuestions();
           loadGitStatus();
         }}
       />

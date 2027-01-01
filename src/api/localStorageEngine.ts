@@ -1,3 +1,8 @@
+import { selectQuestions } from '../services/questionBank';
+import { appStorage } from '../services/appStorage';
+import { addDays, nextReview } from '../shared/review.js';
+import { prepareImport } from '../shared/questions.js';
+import type { ImportRow } from '../types';
 import { Folder, Question, Attempt, GitConfig, GitStatus, SyncLog, QuestionVersion, MasteryStatus } from '../types';
 
 const STORAGE_KEYS = {
@@ -24,7 +29,7 @@ try {
     'zhiwei_logs_pure_v1'
   ];
   for (const k of legacyKeys) {
-    localStorage.removeItem(k);
+    appStorage.removeItem(k);
   }
 } catch {}
 
@@ -40,7 +45,7 @@ function getLocalFolders(): Folder[] {
     return [...memoryFolders];
   }
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS.FOLDERS);
+    const raw = appStorage.getItem(STORAGE_KEYS.FOLDERS);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
@@ -58,7 +63,7 @@ function getLocalFolders(): Folder[] {
 function saveLocalFolders(folders: Folder[]): void {
   memoryFolders = [...folders];
   try {
-    localStorage.setItem(STORAGE_KEYS.FOLDERS, JSON.stringify(folders));
+    appStorage.setItem(STORAGE_KEYS.FOLDERS, JSON.stringify(folders));
   } catch (err) {
     console.warn('saveLocalFolders write failed:', err);
   }
@@ -69,7 +74,7 @@ function getLocalQuestions(): Question[] {
     return [...memoryQuestions];
   }
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS.QUESTIONS);
+    const raw = appStorage.getItem(STORAGE_KEYS.QUESTIONS);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
@@ -85,12 +90,12 @@ function getLocalQuestions(): Question[] {
 }
 
 function saveLocalQuestions(questions: Question[]): void {
-  memoryQuestions = [...questions];
   try {
-    localStorage.setItem(STORAGE_KEYS.QUESTIONS, JSON.stringify(questions));
-  } catch (err) {
-    console.warn('localStorage write failed:', err);
+    appStorage.setItem(STORAGE_KEYS.QUESTIONS, JSON.stringify(questions));
+  } catch {
+    throw new Error('题库写入失败，请检查本地存储空间后重试。');
   }
+  memoryQuestions = [...questions];
 }
 
 function compressImageFile(file: File): Promise<string> {
@@ -181,7 +186,7 @@ function compressBase64(dataUrl: string): Promise<string> {
   });
 }
 
-const EBBINGHAUS_DAYS = [1, 2, 4, 7, 15, 30];
+
 
 export const localEngine = {
   async getFolders(): Promise<Folder[]> {
@@ -243,43 +248,7 @@ export const localEngine = {
   },
 
   async getQuestions(params: { folderId?: string; search?: string; mastery?: string } = {}): Promise<Question[]> {
-    let list = getLocalQuestions();
-    if (params.folderId) {
-      const folders = getLocalFolders();
-      const getDescendants = (pId: string): Set<string> => {
-        const s = new Set<string>();
-        folders.filter(f => f.parentId === pId).forEach(c => {
-          s.add(c.id);
-          getDescendants(c.id).forEach(sub => s.add(sub));
-        });
-        return s;
-      };
-      const allowed = getDescendants(params.folderId);
-      allowed.add(params.folderId);
-      list = list.filter(q => allowed.has(q.folderId));
-    }
-
-    if (params.mastery) {
-      if (params.mastery === 'due_today') {
-        const tomorrow = Date.now() + 24 * 60 * 60 * 1000;
-        list = list.filter(q => !q.nextReviewDate || new Date(q.nextReviewDate).getTime() <= tomorrow);
-      } else {
-        list = list.filter(q => q.mastery === params.mastery);
-      }
-    }
-
-    if (params.search) {
-      const qLower = params.search.toLowerCase();
-      list = list.filter(q =>
-        (q.title && q.title.toLowerCase().includes(qLower)) ||
-        (q.content && q.content.toLowerCase().includes(qLower)) ||
-        (q.reflectionContent && q.reflectionContent.toLowerCase().includes(qLower)) ||
-        (q.tags && q.tags.some(t => t.toLowerCase().includes(qLower)))
-      );
-    }
-
-    list.sort((a, b) => new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime());
-    return list;
+    return selectQuestions(getLocalQuestions(), getLocalFolders(), params);
   },
 
   async getQuestionById(id: string): Promise<Question> {
@@ -289,11 +258,25 @@ export const localEngine = {
     return q;
   },
 
+  async importQuestions(folderId: string, rows: ImportRow[], source?: string) {
+    if (folderId !== 'default' && !getLocalFolders().some(f => f.id === folderId)) {
+      throw new Error('请选择有效的目标分类');
+    }
+    const questions = getLocalQuestions();
+    const batch = prepareImport(questions, folderId, rows, source);
+    const added = batch.map((q, i) => ({
+      ...q, id: 'q_' + Date.now() + '_' + i + '_' + Math.random().toString(36).slice(2, 10)
+    })) as Question[];
+    if (added.length) saveLocalQuestions([...added, ...questions]);
+    return { created: added.length, skipped: rows.length - added.length };
+  },
+
   async createQuestion(data: Partial<Question>): Promise<Question> {
     const questions = getLocalQuestions();
     const newQuestion: Question = {
       id: 'q_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
       folderId: data.folderId || 'math',
+      questionType: data.questionType,
       title: data.title || '无标题错题',
       source: data.source || '',
       difficulty: data.difficulty || 3,
@@ -301,7 +284,7 @@ export const localEngine = {
       tags: data.tags || [],
       contentType: data.contentType || 'text',
       content: data.content || '',
-      mdContent: data.mdContent || data.content || '',
+      mdContent: data.mdContent ?? (data.contentType === 'image' ? '' : data.content || ''),
       pdfUrl: data.pdfUrl || '',
       pdfName: data.pdfName || '',
       images: data.images || [],
@@ -310,7 +293,8 @@ export const localEngine = {
       questionOverlayDrawings: data.questionOverlayDrawings || {},
       questionDefaultTab: data.questionDefaultTab || 'md',
       answerContent: data.answerContent || '',
-      answerMd: data.answerMd || data.answerContent || '',
+      answerType: data.answerType,
+      answerMd: data.answerMd ?? (data.answerType === 'image' ? '' : data.answerContent || ''),
       answerPdfUrl: data.answerPdfUrl || '',
       answerPdfName: data.answerPdfName || '',
       answerImages: data.answerImages || [],
@@ -330,7 +314,7 @@ export const localEngine = {
       errorCauses: data.errorCauses || [],
       attempts: [],
       reviewStage: 0,
-      nextReviewDate: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      nextReviewDate: addDays(new Date(), 1).toISOString(),
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };
@@ -364,7 +348,7 @@ export const localEngine = {
     const questions = getLocalQuestions();
     const idx = questions.findIndex(q => q.id === questionId);
     if (idx === -1) throw new Error('错题未找到');
-    const question = questions[idx];
+    const question = { ...questions[idx] };
     const currentAttempts = question.attempts || [];
 
     const newAttempt: Attempt = {
@@ -385,25 +369,8 @@ export const localEngine = {
 
     question.attempts = [...currentAttempts, newAttempt];
 
-    let stage = question.reviewStage !== undefined ? question.reviewStage : 0;
-    let nextDays = 1;
-    if (newAttempt.result === 'correct') {
-      stage = Math.min(stage + 1, EBBINGHAUS_DAYS.length - 1);
-      nextDays = EBBINGHAUS_DAYS[stage];
-      question.mastery = stage >= 4 ? 'mastered' : 'reviewing';
-    } else if (newAttempt.result === 'partial') {
-      stage = Math.max(stage - 1, 0);
-      nextDays = 2;
-      question.mastery = 'reviewing';
-    } else {
-      stage = 0;
-      nextDays = 1;
-      question.mastery = 'unmastered';
-    }
-
-    question.reviewStage = stage;
-    question.lastReviewDate = new Date().toISOString();
-    question.nextReviewDate = new Date(Date.now() + nextDays * 24 * 60 * 60 * 1000).toISOString();
+    const { nextDays, ...schedule } = nextReview(question.reviewStage, newAttempt.result);
+    Object.assign(question, schedule);
     question.updatedAt = new Date().toISOString();
 
     questions[idx] = question;
@@ -415,7 +382,7 @@ export const localEngine = {
     const questions = getLocalQuestions();
     const qIdx = questions.findIndex(q => q.id === questionId);
     if (qIdx === -1) throw new Error('错题未找到');
-    const question = questions[qIdx];
+    const question = structuredClone(questions[qIdx]);
     const aIdx = (question.attempts || []).findIndex(a => a.id === attemptId);
     if (aIdx === -1) throw new Error('练习记录未找到');
     question.attempts[aIdx] = {
@@ -432,7 +399,7 @@ export const localEngine = {
     const questions = getLocalQuestions();
     const qIdx = questions.findIndex(q => q.id === questionId);
     if (qIdx === -1) throw new Error('错题未找到');
-    const question = questions[qIdx];
+    const question = structuredClone(questions[qIdx]);
     question.attempts = (question.attempts || []).filter(a => a.id !== attemptId);
     question.attempts.forEach((a, i) => { a.attemptNumber = i + 1; });
     question.updatedAt = new Date().toISOString();
@@ -468,7 +435,7 @@ export const localEngine = {
 
   async getGitConfig(): Promise<GitConfig> {
     try {
-      const raw = localStorage.getItem(STORAGE_KEYS.CONFIG);
+      const raw = appStorage.getItem(STORAGE_KEYS.CONFIG);
       if (raw) return JSON.parse(raw);
     } catch {}
     return {
@@ -477,27 +444,34 @@ export const localEngine = {
       remoteUrl: '',
       branch: 'main',
       username: '',
-      token: ''
+      token: '',
+      authorName: '',
+      authorEmail: '',
+      autoSync: false,
+      autoSyncIntervalMinutes: 10
     };
   },
 
   async saveGitConfig(config: Partial<GitConfig>): Promise<{ success: boolean; config: GitConfig }> {
     const current = await this.getGitConfig();
     const updated: GitConfig = { ...current, ...config };
-    localStorage.setItem(STORAGE_KEYS.CONFIG, JSON.stringify(updated));
+    appStorage.setItem(STORAGE_KEYS.CONFIG, JSON.stringify(updated));
     return { success: true, config: updated };
   },
 
   async getGitStatus(): Promise<GitStatus> {
     return {
-      isRepo: true,
-      currentBranch: 'main',
-      hasRemote: false,
-      isClean: true,
-      ahead: 0,
-      behind: 0,
-      modified: [],
-      untracked: []
+      isRepo: false,
+      branch: 'main',
+      hasUncommittedChanges: false,
+      changesSummary: '',
+      commitCount: 0,
+      autoSyncEnabled: false,
+      autoSyncIntervalMinutes: 10,
+      nextAutoSyncTimestamp: null,
+      lastSyncTime: null,
+      lastSyncStatus: 'idle',
+      lastSyncMessage: ''
     };
   },
 
@@ -517,15 +491,15 @@ export const localEngine = {
     return { success: true, pull: { success: true }, push: { success: true } };
   },
 
-  async getQuestionVersions(): Promise<QuestionVersion[]> {
+  async getQuestionVersions(_questionId: string): Promise<QuestionVersion[]> {
     return [];
   },
 
-  async getQuestionAtVersion(): Promise<Question> {
+  async getQuestionAtVersion(_questionId: string, _versionId: string): Promise<Question> {
     throw new Error('本地离线模式无快照版本');
   },
 
-  async rollbackQuestion(): Promise<{ success: boolean; question: Question }> {
+  async rollbackQuestion(_questionId: string, _versionId: string): Promise<{ success: boolean; question: Question }> {
     throw new Error('本地离线模式无快照版本');
   }
 };

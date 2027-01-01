@@ -13,6 +13,7 @@ export const api = {
   deleteFolder: (id: string) => localEngine.deleteFolder(id),
 
   // Questions
+  importQuestions: localEngine.importQuestions,
   getQuestions: (params: { folderId?: string; search?: string; mastery?: string } = {}) => localEngine.getQuestions(params),
   getQuestionById: (id: string) => localEngine.getQuestionById(id),
   createQuestion: (data: Partial<Question>) => localEngine.createQuestion(data),
@@ -39,7 +40,7 @@ export const api = {
   syncGit: () => localEngine.syncGit(),
 
   // Versions
-  getQuestionVersions: () => localEngine.getQuestionVersions(),
+  getQuestionVersions: localEngine.getQuestionVersions,
   getQuestionAtVersion: (questionId: string, versionId: string) => localEngine.getQuestionAtVersion(questionId, versionId),
   rollbackQuestion: (questionId: string, versionId: string) => localEngine.rollbackQuestion(questionId, versionId)
 };

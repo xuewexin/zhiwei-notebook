@@ -1,3 +1,5 @@
+import { nextReview, weekPlan } from '../src/shared/review.js';
+import { buildPaper, prepareImport } from '../src/shared/questions.js';
 import express from 'express';
 import cors from 'cors';
 import multer from 'multer';
@@ -11,6 +13,7 @@ import {
   getQuestions,
   getQuestionById,
   saveQuestion,
+  saveImportedQuestions,
   deleteQuestion,
   getConfig,
   saveConfig,
@@ -33,14 +36,8 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const app = express();
+export const app = express();
 const PORT = 3001;
-
-// Init storage and seed data
-initStorage();
-ensureGitRepo().then(() => {
-  restartAutoSync();
-});
 
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
@@ -192,6 +189,42 @@ app.get('/api/questions', (req, res) => {
   res.json(list);
 });
 
+app.get('/api/reviews/week', (req, res) => {
+  const quota = Number(req.query.quota ?? 5);
+  if (!Number.isInteger(quota) || quota < 1 || quota > 500) {
+    return res.status(400).json({ error: '每日题数须为 1 至 500 的整数' });
+  }
+  res.json(weekPlan(getQuestions({ folderId: req.query.folderId }), quota));
+});
+
+app.post('/api/papers', (req, res) => {
+  const { folderId, counts, mode } = req.body || {};
+  const bank = getQuestions({ folderId });
+  try {
+    res.json(buildPaper(bank, counts, mode));
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
+});
+
+app.post('/api/questions/import', (req, res) => {
+  const { folderId, rows, source } = req.body || {};
+  if (folderId !== 'default' && !getFolders().some(f => f.id === folderId)) {
+    return res.status(400).json({ error: '请选择有效的目标分类' });
+  }
+  let batch;
+  try {
+    batch = prepareImport(getQuestions(), folderId, rows, source);
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
+  if (batch.length) {
+    saveImportedQuestions(batch);
+    scheduleAutoPush('批量导入错题 ' + batch.length + ' 道');
+  }
+  res.json({ created: batch.length, skipped: rows.length - batch.length });
+});
+
 app.get('/api/questions/:id', (req, res) => {
   const question = getQuestionById(req.params.id);
   if (!question) return res.status(404).json({ error: '错题未找到' });
@@ -263,29 +296,8 @@ app.post('/api/questions/:id/attempts', (req, res) => {
 
   question.attempts = [...currentAttempts, newAttempt];
   
-  // Ebbinghaus Forgetting Cycle Algorithm (遗忘循环算法)
-  const EBBINGHAUS_DAYS = [1, 2, 4, 7, 15, 30];
-  let stage = question.reviewStage !== undefined ? question.reviewStage : 0;
-  let nextDays = 1;
-
-  if (newAttempt.result === 'correct') {
-    stage = Math.min(stage + 1, EBBINGHAUS_DAYS.length - 1);
-    nextDays = EBBINGHAUS_DAYS[stage];
-    question.mastery = stage >= 4 ? 'mastered' : 'reviewing';
-  } else if (newAttempt.result === 'partial') {
-    stage = Math.max(stage - 1, 0);
-    nextDays = 2;
-    question.mastery = 'reviewing';
-  } else {
-    // 'wrong'
-    stage = 0;
-    nextDays = 1;
-    question.mastery = 'unmastered';
-  }
-
-  question.reviewStage = stage;
-  question.lastReviewDate = new Date().toISOString();
-  question.nextReviewDate = new Date(Date.now() + nextDays * 24 * 60 * 60 * 1000).toISOString();
+  const { nextDays, ...schedule } = nextReview(question.reviewStage, newAttempt.result);
+  Object.assign(question, schedule);
 
   saveQuestion(question);
   const createdDateStr = question.createdAt ? new Date(question.createdAt).toLocaleString('zh-CN') : '未知';
@@ -426,6 +438,10 @@ if (fs.existsSync(distPath)) {
   });
 }
 
-app.listen(PORT, () => {
-  console.log(`Mistake Notebook Local API Server running at http://localhost:${PORT}`);
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  initStorage();
+  ensureGitRepo().then(() => restartAutoSync());
+  app.listen(PORT, () => {
+    console.log(`Mistake Notebook Local API Server running at http://localhost:${PORT}`);
+  });
+}

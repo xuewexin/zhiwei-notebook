@@ -1,3 +1,4 @@
+import type { QuestionType } from '../types';
 import React, { useState, useEffect, useRef } from 'react';
 import { 
   X, 
@@ -41,6 +42,7 @@ export const QuestionModal: React.FC<QuestionModalProps> = ({
   onCreated
 }) => {
   const [selectedFolderId, setSelectedFolderId] = useState<string>(currentFolderId || (folders[0]?.id || ''));
+  const [questionType, setQuestionType] = useState<QuestionType | ''>('');
   const [title, setTitle] = useState('');
   const [source, setSource] = useState('');
   const [difficulty, setDifficulty] = useState(3);
@@ -237,6 +239,7 @@ export const QuestionModal: React.FC<QuestionModalProps> = ({
         folderId: selectedFolderId || (folders[0]?.id || 'default'),
         title: title.trim() || (pdfName ? pdfName.replace(/\.pdf$/i, '') : '未命名错题'),
         source: source.trim(),
+        questionType: questionType || undefined,
         difficulty,
         mastery,
         tags,
@@ -246,8 +249,8 @@ export const QuestionModal: React.FC<QuestionModalProps> = ({
         images: contentType === 'image' && content ? [content.trim()] : [],
         pdfUrl: pdfUrl || undefined,
         pdfName: pdfName || undefined,
-        questionDefaultTab: contentType === 'pdf' ? 'pdf' : contentType === 'image' ? 'photo' : 'md',
-        answerDefaultTab: answerType === 'pdf' ? 'pdf' : answerType === 'image' ? 'photo' : 'md',
+        questionDefaultTab: contentType === 'pdf' ? 'pdf' : contentType === 'image' ? 'images' : 'md',
+        answerDefaultTab: answerType === 'pdf' ? 'pdf' : answerType === 'image' ? 'images' : 'md',
         reflectionDefaultTab: 'md',
         reflectionMode,
         reflectionContent: reflectionContent.trim(),
@@ -311,7 +314,7 @@ export const QuestionModal: React.FC<QuestionModalProps> = ({
 
         <div className="space-y-5">
           {/* 1. Categorization & Basic Info */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 归属分类文件夹 *
@@ -345,6 +348,17 @@ export const QuestionModal: React.FC<QuestionModalProps> = ({
                 className="w-full text-xs px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
+
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              题型
+              <select value={questionType} onChange={e => setQuestionType(e.target.value as QuestionType | '')}
+                className="block w-full px-3 py-2 mt-1 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                <option value="">自动判断</option>
+                <option value="choice">选择题</option>
+                <option value="blank">填空题</option>
+                <option value="solution">解答题</option>
+              </select>
+            </label>
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">

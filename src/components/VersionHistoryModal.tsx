@@ -1,3 +1,4 @@
+import DOMPurify from 'dompurify';
 import React, { useState, useEffect } from 'react';
 import {
   History,
@@ -140,7 +141,7 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
         return m;
       }
     });
-    return marked.parse(processed, { breaks: true }) as string;
+    return DOMPurify.sanitize(marked.parse(processed, { breaks: true }) as string);
   };
 
   if (!isOpen) return null;

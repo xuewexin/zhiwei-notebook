@@ -1,9 +1,20 @@
+import { appStorage } from './appStorage';
 // User Settings & Profile Persistence Service
 export interface UserProfile {
   name: string;
   avatar: string; // base64 or preset key
   motto: string;
   joinDate: string;
+}
+
+export type Appearance = 'system' | 'light' | 'dark';
+
+export function getAppearance(): Appearance {
+  try {
+    const value = appStorage.getItem('theme');
+    if (value === 'light' || value === 'dark') return value;
+  } catch {}
+  return 'system';
 }
 
 export type ThemeColorKey = 'blue' | 'violet' | 'emerald' | 'amber' | 'rose' | 'slate' | 'pink';
@@ -117,7 +128,7 @@ export const THEME_SHADES: Record<ThemeColorKey, Record<string, string>> = {
 export const THEME_PALETTES: Record<ThemeColorKey, ThemeConfig> = {
   blue: {
     key: 'blue',
-    name: '经典知微蓝',
+    name: '知微蓝',
     primary: '#1e56a0',
     primaryDark: '#16427d',
     bgSoft: 'bg-blue-50/80 dark:bg-blue-950/40',
@@ -127,7 +138,7 @@ export const THEME_PALETTES: Record<ThemeColorKey, ThemeConfig> = {
   },
   violet: {
     key: 'violet',
-    name: '高雅紫罗兰',
+    name: '紫罗兰',
     primary: '#6d28d9',
     primaryDark: '#5b21b6',
     bgSoft: 'bg-purple-50/80 dark:bg-purple-950/40',
@@ -137,7 +148,7 @@ export const THEME_PALETTES: Record<ThemeColorKey, ThemeConfig> = {
   },
   emerald: {
     key: 'emerald',
-    name: '清雅翡翠绿',
+    name: '翡翠绿',
     primary: '#047857',
     primaryDark: '#065f46',
     bgSoft: 'bg-emerald-50/80 dark:bg-emerald-950/40',
@@ -147,7 +158,7 @@ export const THEME_PALETTES: Record<ThemeColorKey, ThemeConfig> = {
   },
   amber: {
     key: 'amber',
-    name: '温暖琥珀橙',
+    name: '琥珀橙',
     primary: '#b45309',
     primaryDark: '#92400e',
     bgSoft: 'bg-amber-50/80 dark:bg-amber-950/40',
@@ -157,7 +168,7 @@ export const THEME_PALETTES: Record<ThemeColorKey, ThemeConfig> = {
   },
   rose: {
     key: 'rose',
-    name: '柔润蔷薇红',
+    name: '蔷薇红',
     primary: '#be123c',
     primaryDark: '#9f1239',
     bgSoft: 'bg-rose-50/80 dark:bg-rose-950/40',
@@ -167,7 +178,7 @@ export const THEME_PALETTES: Record<ThemeColorKey, ThemeConfig> = {
   },
   slate: {
     key: 'slate',
-    name: '洗炼水墨灰',
+    name: '水墨灰',
     primary: '#334155',
     primaryDark: '#1e293b',
     bgSoft: 'bg-slate-100/80 dark:bg-slate-800/60',
@@ -177,7 +188,7 @@ export const THEME_PALETTES: Record<ThemeColorKey, ThemeConfig> = {
   },
   pink: {
     key: 'pink',
-    name: '浪漫樱花粉',
+    name: '樱花粉',
     primary: '#db2777',
     primaryDark: '#be185d',
     bgSoft: 'bg-pink-50/80 dark:bg-pink-950/40',
@@ -249,7 +260,7 @@ export const settingsService = {
   // 1. User Profile
   getProfile(): UserProfile {
     try {
-      const data = localStorage.getItem(STORAGE_KEY_PROFILE);
+      const data = appStorage.getItem(STORAGE_KEY_PROFILE);
       return data ? { ...DEFAULT_PROFILE, ...JSON.parse(data) } : DEFAULT_PROFILE;
     } catch {
       return DEFAULT_PROFILE;
@@ -260,7 +271,7 @@ export const settingsService = {
     const curr = this.getProfile();
     const updated = { ...curr, ...profile };
     try {
-      localStorage.setItem(STORAGE_KEY_PROFILE, JSON.stringify(updated));
+      appStorage.setItem(STORAGE_KEY_PROFILE, JSON.stringify(updated));
     } catch {}
     return updated;
   },
@@ -268,7 +279,7 @@ export const settingsService = {
   // 2. Theme Color
   getThemeColor(): ThemeColorKey {
     try {
-      const key = localStorage.getItem(STORAGE_KEY_THEME) as ThemeColorKey;
+      const key = appStorage.getItem(STORAGE_KEY_THEME) as ThemeColorKey;
       return THEME_PALETTES[key] ? key : 'blue';
     } catch {
       return 'blue';
@@ -277,7 +288,7 @@ export const settingsService = {
 
   saveThemeColor(key: ThemeColorKey): void {
     try {
-      localStorage.setItem(STORAGE_KEY_THEME, key);
+      appStorage.setItem(STORAGE_KEY_THEME, key);
       this.applyThemeToDOM(key);
     } catch {}
   },
@@ -301,7 +312,7 @@ export const settingsService = {
   // 3. Custom Background
   getBackground(): BackgroundConfig {
     try {
-      const data = localStorage.getItem(STORAGE_KEY_BG);
+      const data = appStorage.getItem(STORAGE_KEY_BG);
       return data ? { ...DEFAULT_BG, ...JSON.parse(data) } : DEFAULT_BG;
     } catch {
       return DEFAULT_BG;
@@ -312,7 +323,7 @@ export const settingsService = {
     const curr = this.getBackground();
     const updated = { ...curr, ...bg };
     try {
-      localStorage.setItem(STORAGE_KEY_BG, JSON.stringify(updated));
+      appStorage.setItem(STORAGE_KEY_BG, JSON.stringify(updated));
     } catch {}
     return updated;
   },
@@ -320,7 +331,7 @@ export const settingsService = {
   // 3.5 Custom Storage Directory
   getStoragePath(): StoragePathConfig {
     try {
-      const data = localStorage.getItem('zhiwei_custom_storage_path');
+      const data = appStorage.getItem('zhiwei_custom_storage_path');
       return data ? { ...DEFAULT_STORAGE_PATH, ...JSON.parse(data) } : DEFAULT_STORAGE_PATH;
     } catch {
       return DEFAULT_STORAGE_PATH;
@@ -331,7 +342,7 @@ export const settingsService = {
     const curr = this.getStoragePath();
     const updated = { ...curr, ...cfg };
     try {
-      localStorage.setItem('zhiwei_custom_storage_path', JSON.stringify(updated));
+      appStorage.setItem('zhiwei_custom_storage_path', JSON.stringify(updated));
     } catch {}
     return updated;
   },
@@ -339,7 +350,7 @@ export const settingsService = {
   // 4. AI Configuration
   getAiConfig(): AiConfig {
     try {
-      const data = localStorage.getItem(STORAGE_KEY_AI);
+      const data = appStorage.getItem(STORAGE_KEY_AI);
       return data ? { ...DEFAULT_AI_CONFIG, ...JSON.parse(data) } : DEFAULT_AI_CONFIG;
     } catch {
       return DEFAULT_AI_CONFIG;
@@ -350,7 +361,7 @@ export const settingsService = {
     const curr = this.getAiConfig();
     const updated = { ...curr, ...ai };
     try {
-      localStorage.setItem(STORAGE_KEY_AI, JSON.stringify(updated));
+      appStorage.setItem(STORAGE_KEY_AI, JSON.stringify(updated));
     } catch {}
     return updated;
   },

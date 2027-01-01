@@ -1,3 +1,4 @@
+import { appStorage } from './appStorage';
 // Study Check-in & Review Streak Engine
 // Records continuous review days and generates interactive calendar data
 
@@ -81,7 +82,7 @@ export const calculateStreak = (dateSet: Set<string>): { currentStreak: number; 
 export const checkinService = {
   getCheckinData(): CheckinData {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY_CHECKINS);
+      const raw = appStorage.getItem(STORAGE_KEY_CHECKINS);
       let dates: string[] = raw ? JSON.parse(raw) : [];
       if (!Array.isArray(dates)) dates = [];
 
@@ -111,11 +112,11 @@ export const checkinService = {
   checkInToday(): CheckinData {
     const data = this.getCheckinData();
     const todayStr = formatDateKey(new Date());
-    const set = new Set(data.dates);
+    const set = new Set<string>(data.dates);
     set.add(todayStr);
 
     const newDates = Array.from(set);
-    localStorage.setItem(STORAGE_KEY_CHECKINS, JSON.stringify(newDates));
+    appStorage.setItem(STORAGE_KEY_CHECKINS, JSON.stringify(newDates));
 
     const { currentStreak, maxStreak } = calculateStreak(set);
     return {
@@ -130,7 +131,7 @@ export const checkinService = {
   // Generates 35 or 42 calendar grid cells for a given month (Monday-first)
   getMonthCalendarGrid(year: number, month: number) {
     const data = this.getCheckinData();
-    const dateSet = new Set(data.dates);
+    const dateSet = new Set<string>(data.dates);
     const todayStr = formatDateKey(new Date());
 
     const firstDayOfMonth = new Date(year, month, 1);
@@ -200,7 +201,7 @@ export const checkinService = {
    */
   getMissedDatesThisMonth(): string[] {
     const data = this.getCheckinData();
-    const dateSet = new Set(data.dates);
+    const dateSet = new Set<string>(data.dates);
     const now = new Date();
     const year = now.getFullYear();
     const month = now.getMonth();
@@ -222,11 +223,11 @@ export const checkinService = {
    */
   makeUpCheckin(dateStr: string): CheckinData {
     const data = this.getCheckinData();
-    const set = new Set(data.dates);
+    const set = new Set<string>(data.dates);
     set.add(dateStr);
 
     const newDates = Array.from(set).sort();
-    localStorage.setItem(STORAGE_KEY_CHECKINS, JSON.stringify(newDates));
+    appStorage.setItem(STORAGE_KEY_CHECKINS, JSON.stringify(newDates));
 
     const { currentStreak, maxStreak } = calculateStreak(set);
     return {

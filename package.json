@@ -9,7 +9,9 @@
     "dev:server": "node server/index.js",
     "dev:client": "vite",
     "dev": "concurrently -n \"SERVER,CLIENT\" -c \"blue,green\" \"node server/index.js\" \"vite --open\"",
-    "build": "vite build"
+    "build": "vite build",
+    "test": "tsx --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit"
   },
   "keywords": [
     "mistake-notebook",
@@ -27,11 +29,13 @@
     "clsx": "^2.1.1",
     "concurrently": "^10.0.6",
     "cors": "^2.8.6",
+    "dompurify": "^3.5.2",
     "express": "^5.3.0",
     "katex": "^0.19.0",
     "lucide-react": "^1.59.0",
     "marked": "^18.1.1",
     "multer": "^2.4.0",
+    "pdfjs-dist": "^6.5.438",
     "postcss": "^8.5.30",
     "prismjs": "^1.30.0",
     "react": "^19.3.1",
@@ -43,6 +47,10 @@
   "devDependencies": {
     "@capacitor/android": "^8.5.3",
     "@capacitor/cli": "^8.5.3",
-    "@capacitor/core": "^8.5.3"
+    "@capacitor/core": "^8.5.3",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "tsx": "^4.23.18",
+    "typescript": "^5.9.3"
   }
 }

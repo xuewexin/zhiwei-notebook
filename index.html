@@ -273,6 +273,10 @@
       // Instantly synchronize splash with active theme & user background
       (function() {
         try {
+          if (new URLSearchParams(location.search).get('demo') === '1') {
+            document.getElementById('app-splash')?.remove();
+            return;
+          }
           var themeKey = localStorage.getItem('zhiwei_theme_color') || 'blue';
           var isDark = localStorage.getItem('theme') === 'dark' || 
                        (!('theme' in localStorage) && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
@@ -373,7 +377,7 @@
         navigator.userAgent.indexOf('Capacitor') !== -1 ||
         navigator.userAgent.indexOf('wv') !== -1
       );
-      if ('serviceWorker' in navigator) {
+      if ('serviceWorker' in navigator && new URLSearchParams(location.search).get('demo') !== '1') {
         if (isNativeEnv) {
           // In native APK / Windows EXE, unregister stale service workers and clear cache storage
           navigator.serviceWorker.getRegistrations().then(function(regs) {

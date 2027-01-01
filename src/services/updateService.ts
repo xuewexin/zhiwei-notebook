@@ -1,3 +1,4 @@
+import { appStorage } from './appStorage';
 // Auto Update Service for ZhiWei Notebook
 // Checks latest releases from official GitHub repository: xuewexin/zhiwei-notebook
 
@@ -49,7 +50,7 @@ export function isNewerVersion(remoteVer: string, localVer: string): boolean {
  */
 export function isVersionIgnored(version: string): boolean {
   try {
-    return localStorage.getItem(LAST_IGNORED_VERSION_KEY) === version;
+    return appStorage.getItem(LAST_IGNORED_VERSION_KEY) === version;
   } catch {
     return false;
   }
@@ -60,7 +61,7 @@ export function isVersionIgnored(version: string): boolean {
  */
 export function setVersionIgnored(version: string): void {
   try {
-    localStorage.setItem(LAST_IGNORED_VERSION_KEY, version);
+    appStorage.setItem(LAST_IGNORED_VERSION_KEY, version);
   } catch {}
 }
 
@@ -69,7 +70,7 @@ export function setVersionIgnored(version: string): void {
  */
 export function clearIgnoredVersion(): void {
   try {
-    localStorage.removeItem(LAST_IGNORED_VERSION_KEY);
+    appStorage.removeItem(LAST_IGNORED_VERSION_KEY);
   } catch {}
 }
 

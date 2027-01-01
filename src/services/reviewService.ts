@@ -1,3 +1,6 @@
+import { appStorage } from './appStorage';
+import { nextReview, orderedDue, weekPlan } from '../shared/review.js';
+export { EBBINGHAUS_DAYS } from '../shared/review.js';
 import { Question, Attempt, MasteryStatus } from '../types';
 import { api } from '../api/client';
 import { checkinService, formatDateKey } from './checkinService';
@@ -62,8 +65,6 @@ export const REVIEW_TIERS: Record<ReviewTier, ReviewTierMeta> = {
   }
 };
 
-export const EBBINGHAUS_DAYS = [1, 2, 4, 7, 15, 30];
-
 export interface NextReviewPlan {
   tier: ReviewTier;
   nextStage: number;
@@ -93,34 +94,14 @@ export const reviewService = {
    * Preview or calculate the next review plan for a given question and tier without committing
    */
   calculatePlan(currentStage: number = 0, tier: ReviewTier): NextReviewPlan {
-    let nextStage = currentStage;
-    let nextDays = 1;
-    let mastery: MasteryStatus = 'reviewing';
-    let summary = '';
-
-    if (tier === 'perfect') {
-      nextStage = Math.min(currentStage + 1, EBBINGHAUS_DAYS.length - 1);
-      nextDays = EBBINGHAUS_DAYS[nextStage];
-      mastery = nextStage >= 4 ? 'mastered' : 'reviewing';
-      summary = `完全掌握！进阶至第 ${nextStage + 1} 周期，下次复盘在 ${nextDays} 天后`;
-    } else if (tier === 'good') {
-      nextStage = currentStage;
-      if (currentStage === 0) {
-        nextDays = 2;
-      } else {
-        nextDays = Math.max(2, Math.round(EBBINGHAUS_DAYS[currentStage] * 0.75));
-      }
-      mastery = 'reviewing';
-      summary = `基本掌握！维持第 ${nextStage + 1} 周期巩固，下次复盘在 ${nextDays} 天后`;
-    } else {
-      nextStage = 0;
-      nextDays = 1;
-      mastery = 'unmastered';
-      summary = `不熟悉！已重置回初级记忆周期，系统将于明天（1天后）安排重点复查`;
-    }
-
-    const nextDate = new Date();
-    nextDate.setDate(nextDate.getDate() + nextDays);
+    const result = tier === 'perfect' ? 'correct' : tier === 'good' ? 'partial' : 'wrong';
+    const plan = nextReview(currentStage, result);
+    const { reviewStage: nextStage, nextDays } = plan;
+    const mastery = plan.mastery as MasteryStatus;
+    const summary = tier === 'unfamiliar'
+      ? '已重置记忆周期，明天重新复查'
+      : `第 ${nextStage + 1} 周期，${nextDays} 天后复盘`;
+    const nextDate = new Date(plan.nextReviewDate);
     const dateFormatted = nextDate.toLocaleDateString('zh-CN', {
       month: 'numeric',
       day: 'numeric',
@@ -143,7 +124,7 @@ export const reviewService = {
    */
   getTodayReviews(): Record<string, TodayReviewRecord> {
     try {
-      const raw = localStorage.getItem(getTodayReviewStorageKey());
+      const raw = appStorage.getItem(getTodayReviewStorageKey());
       return raw ? JSON.parse(raw) : {};
     } catch {
       return {};
@@ -193,7 +174,7 @@ export const reviewService = {
     const todayCompletedCount = this.getTodayCompletedCount();
     const isDoubleReached = todayCompletedCount >= doubleQuota;
     const remainingToDouble = Math.max(0, doubleQuota - todayCompletedCount);
-    const awardedDateStr = localStorage.getItem(getTodayMakeUpStorageKey());
+    const awardedDateStr = appStorage.getItem(getTodayMakeUpStorageKey());
     const missedDatesThisMonth = checkinService.getMissedDatesThisMonth();
     return {
       dailyQuota,
@@ -219,7 +200,7 @@ export const reviewService = {
     }
     const res = checkinService.autoMakeUpOldestMissedThisMonth();
     if (res.success && res.dateStr) {
-      localStorage.setItem(getTodayMakeUpStorageKey(), res.dateStr);
+      appStorage.setItem(getTodayMakeUpStorageKey(), res.dateStr);
       return {
         success: true,
         dateStr: res.dateStr,
@@ -245,6 +226,7 @@ export const reviewService = {
     plan: NextReviewPlan; 
     makeUpAwarded?: { dateStr: string } | null 
   }> {
+    if (this.isQuestionReviewedToday(question.id)) throw new Error('今天已评定，请先撤销再重选');
     const currentStage = question.reviewStage !== undefined ? question.reviewStage : 0;
     const plan = this.calculatePlan(currentStage, tier);
 
@@ -261,9 +243,10 @@ export const reviewService = {
 
     const newAttempt: Attempt = {
       id: attemptId,
+      attemptNumber: (question.attempts?.length || 0) + 1,
       date: new Date().toISOString(),
       result: tier === 'perfect' ? 'correct' : tier === 'good' ? 'partial' : 'wrong',
-      note: `【今日复盘】${REVIEW_TIERS[tier].label}：${plan.summary}${noteText}`,
+      mdContent: `【今日复盘】${REVIEW_TIERS[tier].label}：${plan.summary}${noteText}`,
       timeSpentSeconds: options?.timeSpentSeconds || 0,
       defaultTab: 'md',
       images: [],
@@ -292,7 +275,7 @@ export const reviewService = {
         previousState,
         attemptId
       };
-      localStorage.setItem(getTodayReviewStorageKey(), JSON.stringify(reviews));
+      appStorage.setItem(getTodayReviewStorageKey(), JSON.stringify(reviews));
     } catch (e) {
       console.warn('Failed to save today review record:', e);
     }
@@ -312,11 +295,11 @@ export const reviewService = {
       const completedToday = this.getTodayCompletedCount();
 
       if (completedToday >= doubleQuota) {
-        const alreadyAwarded = localStorage.getItem(getTodayMakeUpStorageKey());
+        const alreadyAwarded = appStorage.getItem(getTodayMakeUpStorageKey());
         if (!alreadyAwarded) {
           const res = checkinService.autoMakeUpOldestMissedThisMonth();
           if (res.success && res.dateStr) {
-            localStorage.setItem(getTodayMakeUpStorageKey(), res.dateStr);
+            appStorage.setItem(getTodayMakeUpStorageKey(), res.dateStr);
             makeUpAwarded = { dateStr: res.dateStr };
           }
         }
@@ -353,7 +336,7 @@ export const reviewService = {
     // Remove from today review registry
     delete reviews[question.id];
     try {
-      localStorage.setItem(getTodayReviewStorageKey(), JSON.stringify(reviews));
+      appStorage.setItem(getTodayReviewStorageKey(), JSON.stringify(reviews));
     } catch (e) {
       console.warn('Failed to delete today review record:', e);
     }
@@ -366,11 +349,11 @@ export const reviewService = {
    */
   getReviewSettings(): ReviewSettings {
     try {
-      const raw = localStorage.getItem(REVIEW_SETTINGS_KEY);
+      const raw = appStorage.getItem(REVIEW_SETTINGS_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
         return {
-          dailyQuota: typeof parsed.dailyQuota === 'number' && parsed.dailyQuota > 0 ? parsed.dailyQuota : DEFAULT_REVIEW_SETTINGS.dailyQuota,
+          dailyQuota: Number.isInteger(parsed.dailyQuota) && parsed.dailyQuota > 0 ? parsed.dailyQuota : DEFAULT_REVIEW_SETTINGS.dailyQuota,
           folderScope: parsed.folderScope === 'custom' ? 'custom' : 'all',
           selectedFolderIds: Array.isArray(parsed.selectedFolderIds) ? parsed.selectedFolderIds : []
         };
@@ -389,90 +372,52 @@ export const reviewService = {
     const updated: ReviewSettings = {
       ...current,
       ...settings,
-      dailyQuota: typeof settings.dailyQuota === 'number' && settings.dailyQuota > 0 ? settings.dailyQuota : current.dailyQuota,
+      dailyQuota: settings.dailyQuota !== undefined && Number.isInteger(settings.dailyQuota) && settings.dailyQuota > 0 ? settings.dailyQuota : current.dailyQuota,
       folderScope: settings.folderScope || current.folderScope,
       selectedFolderIds: Array.isArray(settings.selectedFolderIds) ? settings.selectedFolderIds : current.selectedFolderIds
     };
     try {
-      localStorage.setItem(REVIEW_SETTINGS_KEY, JSON.stringify(updated));
+      appStorage.setItem(REVIEW_SETTINGS_KEY, JSON.stringify(updated));
     } catch (e) {
       console.warn('Failed to save review settings:', e);
     }
     return updated;
   },
 
-  /**
-   * Filter and sort questions according to Ebbinghaus memory curve and user settings
-   * - Folders: All (不区分文件夹) or Custom (多个或单个固定分类)
-   * - Memory curve sorting:
-   *   1. Overdue/due questions come first, with the most overdue (earliest nextReviewDate) first
-   *   2. Fragile memories (lower reviewStage, unmastered) take priority
-   *   3. Upcoming questions sorted by upcoming review timestamp
-   * - Limited to daily quota (default: 5)
-   */
-  getDailyReviewQuestions(allQuestions: Question[], customSettings?: ReviewSettings): {
-    reviewQuestions: Question[];
-    candidateCount: number;
-    settings: ReviewSettings;
-  } {
+  getDailyReviewQuestions(allQuestions: Question[], customSettings?: ReviewSettings) {
     const settings = customSettings || this.getReviewSettings();
     const reviews = this.getTodayReviews();
-
-    // 1. Filter by folder scope
-    let candidates = allQuestions;
-    if (settings.folderScope === 'custom' && settings.selectedFolderIds.length > 0) {
-      candidates = candidates.filter(q => settings.selectedFolderIds.includes(q.folderId));
-    }
-
-    // 2. Sort by Ebbinghaus memory curve urgency & today review status
-    const now = Date.now();
-    const tomorrow = now + 24 * 60 * 60 * 1000;
-
-    const sorted = [...candidates].sort((a, b) => {
-      const aReviewed = Boolean(reviews[a.id]);
-      const bReviewed = Boolean(reviews[b.id]);
-
-      // Unreviewed questions for today take precedence so user sees what is remaining first
-      if (!aReviewed && bReviewed) return -1;
-      if (aReviewed && !bReviewed) return 1;
-
-      const aNext = a.nextReviewDate ? new Date(a.nextReviewDate).getTime() : 0;
-      const bNext = b.nextReviewDate ? new Date(b.nextReviewDate).getTime() : 0;
-
-      const aIsDue = aNext <= tomorrow;
-      const bIsDue = bNext <= tomorrow;
-
-      // Rule 1: Due / Overdue questions always take priority over future scheduled questions
-      if (aIsDue && !bIsDue) return -1;
-      if (!aIsDue && bIsDue) return 1;
-
-      // Rule 2: Both are due/overdue -> Earliest due date (longest overdue) comes first
-      if (aIsDue && bIsDue) {
-        if (aNext !== bNext) return aNext - bNext;
-        // If equal, lower review stage (more fragile memory) comes first
-        const aStage = a.reviewStage ?? 0;
-        const bStage = b.reviewStage ?? 0;
-        if (aStage !== bStage) return aStage - bStage;
-        // Unmastered before reviewing before mastered
-        const masteryWeight: Record<MasteryStatus, number> = { unmastered: 0, reviewing: 1, mastered: 2 };
-        return (masteryWeight[a.mastery] ?? 1) - (masteryWeight[b.mastery] ?? 1);
-      }
-
-      // Rule 3: Both are future scheduled questions -> Soonest nextReviewDate first
-      if (aNext !== bNext) return aNext - bNext;
-      return (a.reviewStage ?? 0) - (b.reviewStage ?? 0);
+    const scope = new Set(settings.selectedFolderIds);
+    const candidates = settings.folderScope === 'custom' && scope.size
+      ? allQuestions.filter(q => scope.has(q.folderId)) : allQuestions;
+    const quota = Math.max(1, Math.floor(settings.dailyQuota || 5));
+    const now = new Date();
+    // Rank today's completed questions by their pre-rating state so the active
+    // question stays in place and can still be undone in the same session.
+    const before = candidates.map(q => {
+      const prev = reviews[q.id]?.previousState;
+      if (!prev) return q;
+      return { ...q, ...prev, nextReviewDate: prev.nextReviewDate, reviewStage: prev.reviewStage };
     });
-
-    const quota = Math.max(1, settings.dailyQuota || 5);
-    const todayReviewedCount = Object.keys(reviews).length;
-    // Ensure all already-reviewed questions today are included, plus enough unreviewed candidates to satisfy the daily quota
-    const finalLimit = Math.max(quota, todayReviewedCount + quota);
-    const reviewQuestions = sorted.slice(0, Math.min(sorted.length, finalLimit));
-
+    const byId = new Map(candidates.map(q => [q.id, q]));
+    const completed = candidates.filter(q => reviews[q.id]).length;
+    let remaining = quota - completed;
+    const reviewQuestions: Question[] = [];
+    let hasMoreDue = false;
+    for (const { question, offset } of orderedDue(before, now)) {
+      if (!reviews[question.id]) {
+        if (offset > 0) continue;
+        if (remaining <= 0) {
+          hasMoreDue = true;
+          continue;
+        }
+        remaining--;
+      }
+      reviewQuestions.push(byId.get(question.id)!);
+    }
     return {
-      reviewQuestions,
-      candidateCount: sorted.length,
-      settings
+      reviewQuestions, hasMoreDue, candidateCount: candidates.length, settings,
+      forecast: () => weekPlan(candidates, quota, now, completed)
     };
   }
 };

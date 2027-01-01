@@ -1,3 +1,4 @@
+import DOMPurify from 'dompurify';
 import React, { useState, useEffect } from 'react';
 import { 
   ArrowLeft, 
@@ -7,10 +8,9 @@ import {
   RotateCcw, 
   Eye, 
   EyeOff, 
-  Sparkles, 
+  CalendarCheck,
   PenTool, 
   BookOpen, 
-  Flame, 
   Calendar as CalendarIcon, 
   Save, 
   Check, 
@@ -44,10 +44,13 @@ export const ReviewSessionView: React.FC<ReviewSessionViewProps> = ({
   onQuestionUpdated,
   onViewImage
 }) => {
-  const [currentIndex, setCurrentIndex] = useState(0);
+  const [currentIndex, setCurrentIndex] = useState(() => {
+    const reviews = reviewService.getTodayReviews();
+    return Math.max(0, questions.findIndex(q => !reviews[q.id]));
+  });
   const [showAnswer, setShowAnswer] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  const [attemptNote, setAttemptNote] = useState('');
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [notification, setNotification] = useState<{ message: string; type: 'success' | 'info' } | null>(null);
   const [celebrationModal, setCelebrationModal] = useState<{ show: boolean; dateStr: string } | null>(null);
@@ -63,15 +66,11 @@ export const ReviewSessionView: React.FC<ReviewSessionViewProps> = ({
   // Make-up checkin status
   const makeUpStatus = reviewService.getMakeUpStatus();
 
-  // Reset answer toggle & local note draft when switching questions
+  // Keep unsubmitted notes while moving between questions in this session.
+  const attemptNote = currentQ ? drafts[currentQ.id] ?? todayRecord?.note ?? '' : '';
   useEffect(() => {
     setShowAnswer(false);
-    if (todayRecord?.note) {
-      setAttemptNote(todayRecord.note);
-    } else {
-      setAttemptNote('');
-    }
-  }, [currentIndex, currentQ?.id]);
+  }, [currentQ?.id]);
 
   // Keyboard navigation (ArrowLeft / ArrowRight)
   useEffect(() => {
@@ -106,7 +105,7 @@ export const ReviewSessionView: React.FC<ReviewSessionViewProps> = ({
         return m;
       }
     });
-    return marked.parse(processed, { breaks: true }) as string;
+    return DOMPurify.sanitize(marked.parse(processed, { breaks: true }) as string);
   };
 
   const showToast = (message: string, type: 'success' | 'info' = 'success') => {
@@ -166,10 +165,11 @@ export const ReviewSessionView: React.FC<ReviewSessionViewProps> = ({
     setIsSubmitting(true);
     try {
       const newAttempt: Attempt = {
+        attemptNumber: (currentQ.attempts?.length || 0) + 1,
         id: 'att_note_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
         date: new Date().toISOString(),
         result: 'correct',
-        note: `【做题反思记录】：${attemptNote.trim()}`,
+        mdContent: `【做题反思记录】：${attemptNote.trim()}`,
         timeSpentSeconds: elapsedSeconds,
         defaultTab: 'md',
         images: [],
@@ -267,6 +267,7 @@ export const ReviewSessionView: React.FC<ReviewSessionViewProps> = ({
         {/* Right: Stopwatch Timer */}
         <div className="flex items-center gap-2">
           <StopwatchTimer
+            key={currentQ.id}
             initialSeconds={0}
             onTimeChange={setElapsedSeconds}
             autoStart={true}
@@ -277,9 +278,9 @@ export const ReviewSessionView: React.FC<ReviewSessionViewProps> = ({
       </div>
 
       {/* 1.5 Double Quota Make-Up Notice Bar */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl p-3 sm:px-4 sm:py-2.5 border border-slate-200/90 dark:border-slate-800 shadow-2xs flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div className="bg-white dark:bg-slate-900 rounded-xl p-3 sm:px-4 sm:py-2.5 border border-slate-200/85 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-2">
-          <Flame className="w-4 h-4 text-amber-500 shrink-0" />
+          <CalendarCheck className="w-4 h-4 shrink-0" strokeWidth={1.85} style={{ color: currentTheme.primary }} />
           <span className="text-slate-700 dark:text-slate-300">
             今日已完成: <strong className="font-mono text-slate-900 dark:text-white">{makeUpStatus.todayCompletedCount}</strong> / {makeUpStatus.dailyQuota} 题
           </span>
@@ -392,7 +393,7 @@ export const ReviewSessionView: React.FC<ReviewSessionViewProps> = ({
           {showAnswer && (
             <div className="mt-2.5 p-4 bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/50 rounded-2xl text-xs sm:text-sm text-slate-800 dark:text-slate-200 space-y-2.5 animate-fade-in">
               <span className="font-bold text-amber-800 dark:text-amber-300 block text-[11px] uppercase tracking-wider">
-                💡 标准答案与思路解析:
+                标准答案与思路解析
               </span>
               {currentQ.answerMd || currentQ.answerContent ? (
                 <div 
@@ -433,7 +434,10 @@ export const ReviewSessionView: React.FC<ReviewSessionViewProps> = ({
           <textarea
             rows={3}
             value={attemptNote}
-            onChange={(e) => setAttemptNote(e.target.value)}
+            onChange={e => {
+              const note = e.target.value;
+              setDrafts(prev => ({ ...prev, [currentQ.id]: note }));
+            }}
             placeholder="输入本次复盘的解题要点、卡壳处反思或错因总结（选择下方掌握程度时将自动归档入做题历程）..."
             className="w-full text-xs p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/50 text-slate-800 dark:text-slate-100 resize-y transition-all"
           />
@@ -481,17 +485,17 @@ export const ReviewSessionView: React.FC<ReviewSessionViewProps> = ({
 
           {/* 3 Tier Buttons or Locked Status Banner */}
           {isReviewedToday && todayRecord ? (
-            <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3 animate-fade-in">
-              <div className="flex items-center gap-2">
-                <span className="text-lg">{REVIEW_TIERS[todayRecord.tier].icon}</span>
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3 animate-fade-in">
+              <div className="flex items-center gap-2.5">
+                <CalendarCheck className="w-5 h-5 shrink-0" strokeWidth={1.85} style={{ color: currentTheme.primary }} />
                 <div>
                   <div className="text-xs font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
                     <span>今日已选：{REVIEW_TIERS[todayRecord.tier].label}</span>
-                    <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
+                    <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
                       已锁定
                     </span>
                   </div>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                     打卡已记录。如需调整掌握度，请点击上方“撤销重选”
                   </p>
                 </div>
@@ -501,10 +505,10 @@ export const ReviewSessionView: React.FC<ReviewSessionViewProps> = ({
                 type="button"
                 disabled={safeIndex >= questions.length - 1}
                 onClick={() => setCurrentIndex(prev => Math.min(questions.length - 1, prev + 1))}
-                className="px-3.5 py-2 rounded-xl text-xs font-bold text-white shadow-xs hover:shadow transition-all cursor-pointer active:scale-95 shrink-0 disabled:opacity-40"
+                className="min-h-[36px] px-3.5 py-2 rounded-lg text-xs font-bold text-white transition-opacity hover:opacity-92 cursor-pointer shrink-0 disabled:opacity-40"
                 style={{ backgroundColor: currentTheme.primary }}
               >
-                <span>下一题 →</span>
+                <span>下一题</span>
               </button>
             </div>
           ) : (
@@ -513,13 +517,11 @@ export const ReviewSessionView: React.FC<ReviewSessionViewProps> = ({
                 type="button"
                 disabled={isSubmitting}
                 onClick={() => handleSelectTier('perfect')}
-                className="p-3 rounded-2xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs hover:shadow active:scale-95 transition-all flex flex-col items-center justify-center cursor-pointer disabled:opacity-50"
+                className="min-h-[48px] p-3 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors flex flex-col items-center justify-center cursor-pointer disabled:opacity-50"
                 title={`完全掌握：${perfectPlan?.summary}`}
               >
-                <div className="flex items-center gap-1">
-                  <span>🌟 完全掌握</span>
-                </div>
-                <span className="text-[10px] opacity-90 font-mono mt-1">
+                <span>完全掌握</span>
+                <span className="text-[10px] opacity-90 font-mono mt-0.5">
                   {perfectPlan?.nextDays}天后复盘
                 </span>
               </button>
@@ -528,13 +530,11 @@ export const ReviewSessionView: React.FC<ReviewSessionViewProps> = ({
                 type="button"
                 disabled={isSubmitting}
                 onClick={() => handleSelectTier('good')}
-                className="p-3 rounded-2xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-2xs hover:shadow active:scale-95 transition-all flex flex-col items-center justify-center cursor-pointer disabled:opacity-50"
+                className="min-h-[48px] p-3 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white transition-colors flex flex-col items-center justify-center cursor-pointer disabled:opacity-50"
                 title={`基本掌握：${goodPlan?.summary}`}
               >
-                <div className="flex items-center gap-1">
-                  <span>👍 基本掌握</span>
-                </div>
-                <span className="text-[10px] opacity-90 font-mono mt-1">
+                <span>基本掌握</span>
+                <span className="text-[10px] opacity-90 font-mono mt-0.5">
                   {goodPlan?.nextDays}天后巩固
                 </span>
               </button>
@@ -543,13 +543,11 @@ export const ReviewSessionView: React.FC<ReviewSessionViewProps> = ({
                 type="button"
                 disabled={isSubmitting}
                 onClick={() => handleSelectTier('unfamiliar')}
-                className="p-3 rounded-2xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white shadow-2xs hover:shadow active:scale-95 transition-all flex flex-col items-center justify-center cursor-pointer disabled:opacity-50"
+                className="min-h-[48px] p-3 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white transition-colors flex flex-col items-center justify-center cursor-pointer disabled:opacity-50"
                 title={`不熟悉：${unfamiliarPlan?.summary}`}
               >
-                <div className="flex items-center gap-1">
-                  <span>🔄 不熟悉</span>
-                </div>
-                <span className="text-[10px] opacity-90 font-mono mt-1">
+                <span>不熟悉</span>
+                <span className="text-[10px] opacity-90 font-mono mt-0.5">
                   明天重点复查
                 </span>
               </button>
@@ -575,7 +573,7 @@ export const ReviewSessionView: React.FC<ReviewSessionViewProps> = ({
                   ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300'
                   : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-100 border border-slate-200 dark:border-slate-700'
               }`}
-              style={isCurrent ? { backgroundColor: currentTheme.primary, ringColor: currentTheme.primary } : {}}
+              style={isCurrent ? { backgroundColor: currentTheme.primary, boxShadow: '0 0 0 2px ' + currentTheme.primary } : {}}
               title={`第 ${idx + 1} 题 ${rev ? '(今日已评)' : '(待复盘)'}`}
             >
               {rev ? '✓' : idx + 1}
@@ -610,8 +608,8 @@ export const ReviewSessionView: React.FC<ReviewSessionViewProps> = ({
               <span className="text-[11px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
                 双倍复盘激励达成
               </span>
-              <h3 className="text-base sm:text-lg font-black text-slate-900 dark:text-white mt-1">
-                🎉 成功补打本月漏卡！
+              <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white mt-1">
+                成功补打本月漏卡
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
                 您今日复盘题量已达到每日目标的 <strong>2 倍</strong>！系统已自动为您补齐本月 <strong>{celebrationModal.dateStr}</strong> 的复盘打卡，连续研习天数已延续！

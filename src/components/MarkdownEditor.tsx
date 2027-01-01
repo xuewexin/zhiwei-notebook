@@ -1,3 +1,4 @@
+import DOMPurify from 'dompurify';
 import React, { useState, useEffect, useRef } from 'react';
 import { marked } from 'marked';
 import katex from 'katex';
@@ -78,9 +79,9 @@ export function renderMarkdownWithKaTeX(rawText: string): string {
   });
 
   try {
-    return marked.parse(processed, { breaks: true }) as string;
+    return DOMPurify.sanitize(marked.parse(processed, { breaks: true }) as string);
   } catch (e) {
-    return marked.parse(rawText, { breaks: true }) as string;
+    return DOMPurify.sanitize(marked.parse(rawText, { breaks: true }) as string);
   }
 }
 

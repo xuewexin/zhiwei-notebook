@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { addDays, dueInDays } from '../src/shared/review.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -6,7 +8,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 // Root data folder path: e:\错题本\data
-export const DATA_DIR = path.resolve(__dirname, '..', 'data');
+export const DATA_DIR = process.env.ZHIWEI_DATA_DIR || path.resolve(__dirname, '..', 'data');
 export const IMAGES_DIR = path.join(DATA_DIR, 'images');
 export const QUESTIONS_DIR = path.join(DATA_DIR, 'questions');
 export const NOTES_DIR = path.join(DATA_DIR, 'notes');
@@ -86,8 +88,8 @@ export function getQuestions(filter = {}) {
 
   if (filter.mastery) {
     if (filter.mastery === 'due_today') {
-      const tomorrow = Date.now() + 24 * 60 * 60 * 1000;
-      list = list.filter(q => !q.nextReviewDate || new Date(q.nextReviewDate).getTime() <= tomorrow);
+      const now = new Date();
+      list = list.filter(q => dueInDays(q, now) <= 0);
     } else {
       list = list.filter(q => q.mastery === filter.mastery);
     }
@@ -140,7 +142,8 @@ export function syncQuestionMarkdown(question) {
 
     const createDate = (question.createdAt || new Date().toISOString()).slice(0, 10);
     const safeTitle = (question.title || '未命名错题').slice(0, 50).replace(/[/\\?%*:|"<>]/g, '_').trim();
-    const fileName = `[${createDate}] ${safeTitle}.md`;
+    const suffix = question.imported ? ' ' + question.id : '';
+    const fileName = `[${createDate}] ${safeTitle}${suffix}.md`;
     const targetFile = path.join(folderDir, fileName);
 
     const lines = [
@@ -269,6 +272,30 @@ export function syncQuestionMarkdown(question) {
   }
 }
 
+// Only write new IDs. If one write fails, remove just this batch before
+// publishing any of its Markdown notes or triggering an automatic sync.
+export function saveImportedQuestions(batch) {
+  const created = [];
+  try {
+    for (const q of batch) {
+      q.id = 'q_' + randomUUID();
+      q.imported = true;
+      const file = path.join(QUESTIONS_DIR, q.id + '.json');
+      const fd = fs.openSync(file, 'wx');
+      created.push(file);
+      try {
+        fs.writeFileSync(fd, JSON.stringify(q, null, 2), 'utf-8');
+      } finally {
+        fs.closeSync(fd);
+      }
+    }
+  } catch (error) {
+    for (const file of created) fs.unlinkSync(file);
+    throw error;
+  }
+  batch.forEach(syncQuestionMarkdown);
+}
+
 export function saveQuestion(question) {
   if (!question.id) {
     question.id = 'q_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6);
@@ -285,7 +312,7 @@ export function saveQuestion(question) {
   }
   if (!question.nextReviewDate) {
     // Default: review tomorrow (in 1 day)
-    question.nextReviewDate = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    question.nextReviewDate = addDays(new Date(), 1).toISOString();
   }
   const filePath = path.join(QUESTIONS_DIR, `${question.id}.json`);
   fs.writeFileSync(filePath, JSON.stringify(question, null, 2), 'utf-8');

@@ -1,3 +1,4 @@
+import { appStorage } from '../services/appStorage';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { 
   X, 
@@ -7,8 +8,8 @@ import {
   Camera, 
   Timer, 
   Calendar, 
+  CalendarCheck,
   RefreshCw, 
-  Sparkles, 
   CheckCircle2, 
   Layers, 
   Flame, 
@@ -109,8 +110,8 @@ const SLIDES: SlideItem[] = [
     imageAlt: '沉浸复盘与做题计时视图',
     points: [
       {
-        icon: Sparkles,
-        title: '全新沉浸式刷题',
+        icon: CalendarCheck,
+        title: '专注沉浸式复盘',
         desc: '左右无缝翻页切题，沉浸专注推导，无额外杂念'
       },
       {
@@ -146,7 +147,7 @@ const SLIDES: SlideItem[] = [
         desc: '复盘量达到计划 2 倍自动激活补卡资格，挽救漏签断连'
       },
       {
-        icon: Sparkles,
+        icon: CalendarCheck,
         title: '底栏角标动态递减',
         desc: '快捷栏显示今日剩余待复盘题数，完成归零后自动隐藏'
       }
@@ -199,7 +200,7 @@ export const OnboardingTutorialModal: React.FC<OnboardingTutorialModalProps> = (
   // Mark onboarding as completed permanently
   const handleFinish = useCallback(() => {
     try {
-      localStorage.setItem(ONBOARDING_STORAGE_KEY, 'true');
+      appStorage.setItem(ONBOARDING_STORAGE_KEY, 'true');
     } catch {}
     onClose();
   }, [onClose]);
@@ -399,7 +400,6 @@ export const OnboardingTutorialModal: React.FC<OnboardingTutorialModalProps> = (
                 {/* Badge & Title */}
                 <div className="space-y-1.5 mb-3.5">
                   <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold" style={{ backgroundColor: `${themePrimary}15`, color: themePrimary }}>
-                    <Sparkles className="w-3 h-3" />
                     <span>{slide.badge}</span>
                   </div>
 
@@ -513,10 +513,10 @@ export const OnboardingTutorialModal: React.FC<OnboardingTutorialModalProps> = (
               <button
                 type="button"
                 onClick={handleFinish}
-                className="flex items-center gap-1.5 px-5 py-2 text-xs font-black text-white rounded-xl shadow-md hover:opacity-95 transition-all cursor-pointer active:scale-98 animate-pulse"
+                className="flex items-center gap-1.5 px-5 py-2 text-xs font-black text-white rounded-xl shadow-md hover:opacity-95 transition-all cursor-pointer active:scale-98"
                 style={{ backgroundColor: themePrimary }}
               >
-                <Sparkles className="w-3.5 h-3.5" />
+                <BookOpen className="w-3.5 h-3.5" />
                 <span>立即开启知微错题</span>
               </button>
             )}

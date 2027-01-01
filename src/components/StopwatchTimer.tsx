@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Play, Pause, RotateCcw, Clock } from 'lucide-react';
 
 interface StopwatchTimerProps {
@@ -31,28 +31,21 @@ export const StopwatchTimer: React.FC<StopwatchTimerProps> = ({
 }) => {
   const [seconds, setSeconds] = useState<number>(initialSeconds);
   const [isRunning, setIsRunning] = useState<boolean>(autoStart);
-  const timerRef = useRef<any>(null);
 
   useEffect(() => {
     setSeconds(initialSeconds);
   }, [initialSeconds]);
 
   useEffect(() => {
-    if (isRunning) {
-      timerRef.current = setInterval(() => {
-        setSeconds(prev => {
-          const next = prev + 1;
-          onTimeChange?.(next);
-          return next;
-        });
-      }, 1000);
-    } else {
-      if (timerRef.current) clearInterval(timerRef.current);
-    }
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-    };
-  }, [isRunning, onTimeChange]);
+    if (!isRunning) return;
+    const timer = window.setInterval(() => setSeconds(prev => prev + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [isRunning]);
+
+  // Notify the parent after render, never from inside a React state updater.
+  useEffect(() => {
+    onTimeChange?.(seconds);
+  }, [seconds, onTimeChange]);
 
   const toggleRun = () => {
     setIsRunning(prev => !prev);
@@ -61,7 +54,6 @@ export const StopwatchTimer: React.FC<StopwatchTimerProps> = ({
   const handleReset = () => {
     setIsRunning(false);
     setSeconds(0);
-    onTimeChange?.(0);
   };
 
   return (

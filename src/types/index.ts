@@ -1,7 +1,7 @@
 export type MasteryStatus = 'unmastered' | 'reviewing' | 'mastered';
 export type AttemptResult = 'correct' | 'wrong' | 'partial';
 export type EditorMode = 'text' | 'markdown' | 'code';
-export type ContentType = 'image' | 'text';
+export type ContentType = 'image' | 'text' | 'pdf';
 
 export interface Folder {
   id: string;
@@ -28,6 +28,8 @@ export interface Attempt {
   date: string;
   result: AttemptResult;
   timeSpentMinutes?: number;
+  timeSpentSeconds?: number;
+  note?: string;
 
   // 4 Separated Areas
   mdContent?: string;      // 1. MD记录区 (包含步骤、推导、LaTeX公式、代码块、复盘体会)
@@ -48,7 +50,16 @@ export interface Attempt {
   codeLanguage?: string;
 }
 
+export type QuestionType = 'choice' | 'blank' | 'solution';
+
+export interface ImportRow {
+  mdContent: string;
+  answerMd: string;
+  questionType: QuestionType;
+}
+
 export interface Question {
+  questionType?: QuestionType;
   id: string;
   folderId: string;
   title: string;
@@ -82,6 +93,7 @@ export interface Question {
   answerDefaultTab?: WorkspaceTab; // 标准答案单元的默认展示 (默认 'md')
 
   // 3. 写题心得与错因剖析 (支持 MD / PDF / 照片 / 手绘 四种方式，默认展示 MD)
+  reflectionCodeLang?: string;
   reflectionMode?: EditorMode;
   reflectionContent?: string;
   reflectionMd?: string;

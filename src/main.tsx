@@ -1,3 +1,4 @@
+import { isDemo } from './services/appStorage';
 import React, { Component, ErrorInfo, ReactNode } from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
@@ -53,10 +54,25 @@ class ErrorBoundary extends Component<Props, State> {
   }
 }
 
-ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
-  <React.StrictMode>
-    <ErrorBoundary>
-      <App />
-    </ErrorBoundary>
-  </React.StrictMode>
-);
+function renderApp() {
+  ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
+    <React.StrictMode>
+      <ErrorBoundary>
+        <App />
+      </ErrorBoundary>
+    </React.StrictMode>
+  );
+}
+
+// Keep the sample bank out of the normal startup bundle.
+if (isDemo) {
+  import('./services/demoData').then(({ loadDemo }) => {
+    loadDemo();
+    renderApp();
+  }).catch(() => {
+    const root = document.getElementById('root')!;
+    root.textContent = '示例题库加载失败，请刷新页面重试。';
+  });
+} else {
+  renderApp();
+}

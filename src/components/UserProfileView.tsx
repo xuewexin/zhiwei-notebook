@@ -1,5 +1,7 @@
+import { appStorage, isDemo } from '../services/appStorage';
 import React, { useState, useEffect, useRef } from 'react';
 import { 
+  ChevronRight,
   User, 
   Settings, 
   Palette, 
@@ -36,22 +38,30 @@ import {
   ShieldAlert,
   Layers,
   HelpCircle,
+  CalendarCheck,
+  Sun,
+  Moon,
   ChevronDown
 } from 'lucide-react';
 import { 
   settingsService, 
   UserProfile, 
+  Appearance,
   ThemeColorKey, 
   THEME_PALETTES, 
+  THEME_SHADES,
   BackgroundConfig, 
   AiConfig,
   StoragePathConfig
 } from '../services/settingsService';
+import { FeatureGuide } from './FeatureGuide';
 import { CURRENT_VERSION } from '../services/updateService';
 import { api, isNativePlatform } from '../api/client';
 import { Folder, Question } from '../types';
 
 interface UserProfileViewProps {
+  appearance: Appearance;
+  onAppearanceChange: (mode: Appearance) => void;
   questions: Question[];
   folders: Folder[];
   onOpenGitModal: () => void;
@@ -136,6 +146,8 @@ const launchExternalBrowser = (targetUrl: string) => {
 };
 
 export const UserProfileView: React.FC<UserProfileViewProps> = ({
+  appearance,
+  onAppearanceChange,
   questions,
   folders,
   onOpenGitModal,
@@ -158,16 +170,18 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
   const [shareNotice, setShareNotice] = useState<string | null>(null);
   const [copyEmailNotice, setCopyEmailNotice] = useState<string | null>(null);
 
-  // All settings sections are collapsed by default as requested by user
-  const [openSections, setOpenSections] = useState<Record<string, boolean>>({
-    theme: false,
+  // All settings sections are collapsed by default unless ?section=theme is present
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>(() => ({
+    theme:
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('section') === 'theme',
     background: false,
     storage: false,
     syncTutorial: false,
     ai: false,
     version: false,
     contact: false,
-  });
+  }));
 
   const toggleSection = (key: string) => {
     setOpenSections(prev => ({ ...prev, [key]: !prev[key] }));
@@ -201,6 +215,18 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
   }, []);
 
   const currentTheme = THEME_PALETTES[themeKey] || THEME_PALETTES.blue;
+  const activeShades = THEME_SHADES[themeKey] || THEME_SHADES.blue;
+  const appearanceLabel =
+    appearance === 'dark' ? '深色' : appearance === 'light' ? '浅色' : '跟随系统';
+
+  const sampleQuestion = questions.find(q => q.contentType === 'text' && (q.mdContent || q.content)?.trim());
+  const sampleFolderName = sampleQuestion
+    ? folders.find(f => f.id === sampleQuestion.folderId)?.name || '未分类'
+    : '数学';
+  const sampleQuestionTitle = sampleQuestion?.title?.trim() || (sampleQuestion ? '错题' : '等差数列的通项公式');
+  const sampleQuestionStem = sampleQuestion
+    ? (sampleQuestion.mdContent || sampleQuestion.content).trim().slice(0, 180)
+    : '等差数列的第 3 项为 8，第 7 项为 20，则第 10 项为 ____。';
 
   // Handle Avatar Upload with Canvas compression
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -446,6 +472,11 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
 
   // Full Import JSON
   const handleImportBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (isDemo) {
+      e.target.value = '';
+      alert('请退出演示后再恢复个人备份。');
+      return;
+    }
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -458,8 +489,8 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
           if (!confirm(`备份包含 ${parsed.folders.length} 个分类和 ${parsed.questions.length} 道错题，确认导入并合并/恢复到当前错题库吗？`)) {
             return;
           }
-          localStorage.setItem('zhiwei_folders', JSON.stringify(parsed.folders));
-          localStorage.setItem('zhiwei_questions', JSON.stringify(parsed.questions));
+          appStorage.setItem('zhiwei_folders', JSON.stringify(parsed.folders));
+          appStorage.setItem('zhiwei_questions', JSON.stringify(parsed.questions));
           if (parsed.profile) {
             settingsService.saveProfile(parsed.profile);
             setProfile(parsed.profile);
@@ -480,86 +511,38 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
 
   return (
     <div className="max-w-4xl mx-auto space-y-4 sm:space-y-5 pb-20 animate-fade-in">
-      {/* 1. User Profile Header Card - Pure Solid Color, No Gradient */}
-      <div 
-        className="relative overflow-hidden rounded-3xl text-white p-6 sm:p-8 shadow-sm"
-        style={{ backgroundColor: currentTheme.primary }}
-      >
-        <div className="relative flex flex-col sm:flex-row items-center sm:items-start gap-5">
-          {/* Avatar with upload trigger */}
-          <div className="relative group cursor-pointer" onClick={() => avatarInputRef.current?.click()}>
-            <input 
-              ref={avatarInputRef}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={handleAvatarUpload}
-            />
-            <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-3xl overflow-hidden border-2 border-white/40 shadow-sm bg-white/20 backdrop-blur-md">
-              <img 
-                src={profile.avatar || '/app-icon.png'} 
-                alt={profile.name}
-                className="w-full h-full object-cover"
-                onError={(e) => {
-                  (e.target as HTMLImageElement).src = '/app-icon.png';
-                }}
-              />
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex items-center gap-3 sm:gap-4">
+          <input ref={avatarInputRef} type="file" accept="image/*" className="hidden" onChange={handleAvatarUpload} />
+          <button type="button" aria-label="更换头像" onClick={() => avatarInputRef.current?.click()}
+            className="group relative shrink-0 overflow-hidden rounded-2xl">
+            <img src={profile.avatar || '/app-icon.png'} alt="" className="size-14 sm:size-16 object-cover"
+              onError={event => { event.currentTarget.src = '/app-icon.png'; }} />
+            <span className="absolute inset-0 grid place-content-center bg-black/60 text-xs text-white opacity-0 group-hover:opacity-100">更换</span>
+          </button>
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-1">
+              <h2 className="truncate text-lg font-semibold text-slate-950 dark:text-white">{profile.name}</h2>
+              <button type="button" onClick={() => {
+                setTempName(profile.name);
+                setTempMotto(profile.motto);
+                setIsEditingName(true);
+              }} className="p-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-blue-50 dark:hover:bg-slate-800"
+                title="修改昵称与座右铭" aria-label="修改昵称与座右铭">
+                <Edit3 className="size-4" />
+              </button>
             </div>
-            <div className="absolute inset-0 bg-black/40 rounded-3xl opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity text-white text-[11px] font-semibold">
-              更换头像
-            </div>
-          </div>
-
-          {/* User Details */}
-          <div className="flex-1 text-center sm:text-left space-y-1.5">
-            <div className="flex flex-col sm:flex-row sm:items-center gap-2 justify-between">
-              <div className="flex items-center justify-center sm:justify-start gap-2">
-                <h2 className="text-xl sm:text-2xl font-black tracking-tight text-white">
-                  {profile.name}
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTempName(profile.name);
-                    setTempMotto(profile.motto);
-                    setIsEditingName(true);
-                  }}
-                  className="p-1.5 hover:bg-white/20 rounded-xl transition-colors cursor-pointer text-white/90"
-                  title="修改昵称与座右铭"
-                >
-                  <Edit3 className="w-4 h-4" />
-                </button>
-              </div>
-
-              {/* Stats badges */}
-              <div className="flex items-center justify-center gap-2">
-                <span className="px-3 py-1 rounded-full bg-white/20 text-xs font-semibold backdrop-blur-sm">
-                  {folders.length} 个分类笔记本
-                </span>
-                <span className="px-3 py-1 rounded-full bg-white/20 text-xs font-semibold backdrop-blur-sm">
-                  {questions.length} 道错题记录
-                </span>
-              </div>
-            </div>
-
-            <p className="text-xs sm:text-sm text-white/85 max-w-xl font-medium">
-              "{profile.motto}"
-            </p>
-
-            <div className="pt-2 flex flex-wrap items-center justify-center sm:justify-start gap-3 text-[11px] text-white/75">
-              <span>研习加入时间: {profile.joinDate}</span>
-              <span>•</span>
-              <span className="flex items-center gap-1">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-300" />
-                数据纯本地加密存储
-              </span>
+            <p className="text-xs leading-5 text-slate-600 dark:text-slate-300 break-words">{profile.motto}</p>
+            <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 flex flex-wrap gap-x-3">
+              <span>{folders.length} 个分类 · {questions.length} 道错题</span>
+              <span>{profile.joinDate} 加入</span>
             </div>
           </div>
         </div>
 
         {/* Edit profile inline modal */}
         {isEditingName && (
-          <div className="mt-5 p-4 rounded-2xl bg-black/30 border border-white/20 space-y-3 animate-fade-in">
+          <div className="mt-4 p-4 rounded-xl bg-slate-800 space-y-3 animate-fade-in">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-[11px] font-semibold text-white/80 mb-1">用户昵称</label>
@@ -611,68 +594,193 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
       )}
 
       {/* ============================================================== */}
-      {/* Collapsible Section 1: 界面外观与主题配色 (Default Collapsed) */}
+      {/* Collapsible Section 1: 界面外观与主题配色 (Paper Stationery Style) */}
       {/* ============================================================== */}
-      <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
-        <button
-          type="button"
+      <div
+        style={{ borderLeftColor: currentTheme.primary }}
+        className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 border-l-[3px] overflow-hidden"
+      >
+        <div
           onClick={() => toggleSection('theme')}
-          className="w-full p-5 sm:p-6 flex items-center justify-between text-left hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
+          className="px-4 sm:px-5 py-3 flex items-center justify-between gap-2.5 hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
         >
-          <div className="flex items-center gap-3">
-            <div 
-              className="p-2.5 rounded-2xl text-white shrink-0"
-              style={{ backgroundColor: currentTheme.primary }}
+          <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+            <div
+              aria-hidden="true"
+              className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border dark:!text-blue-300"
+              style={{
+                backgroundColor: `${currentTheme.primary}14`,
+                borderColor: `${currentTheme.primary}32`,
+                color: currentTheme.primary,
+              }}
             >
-              <Palette className="w-5 h-5" />
+              <Palette className="w-4.5 h-4.5" strokeWidth={1.85} />
             </div>
-            <div>
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">界面外观与主题配色</h3>
-              <p className="text-xs text-slate-400">当前主题: {currentTheme.name} · 点击展开切换 6 款经典纯色</p>
+
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1 min-w-0">
+                <button
+                  type="button"
+                  aria-expanded={openSections.theme}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleSection('theme');
+                  }}
+                  className="text-sm font-bold text-slate-900 dark:text-white text-left cursor-pointer truncate"
+                >
+                  界面外观与主题配色
+                </button>
+                <FeatureGuide topic="theme" />
+              </div>
+
+              {!openSections.theme && (
+                <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                  <span className="size-2.5 rounded-full" style={{backgroundColor: currentTheme.primary}} />
+                  {currentTheme.name} · {appearanceLabel}
+                </div>
+              )}
             </div>
           </div>
-          <ChevronDown 
-            className={`w-5 h-5 text-slate-400 transition-transform duration-200 shrink-0 ${
+
+          <ChevronDown
+            aria-hidden="true"
+            className={`w-4.5 h-4.5 text-slate-400 transition-transform duration-200 shrink-0 ${
               openSections.theme ? 'rotate-180' : ''
-            }`} 
+            }`}
           />
-        </button>
+        </div>
 
         {openSections.theme && (
-          <div className="px-5 pb-6 sm:px-6 sm:pb-6 border-t border-slate-100 dark:border-slate-800 pt-4 space-y-3 animate-fade-in">
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-7 gap-2.5">
-              {(Object.keys(THEME_PALETTES) as ThemeColorKey[]).map((k) => {
-                const item = THEME_PALETTES[k];
-                const isActive = themeKey === k;
-                return (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => handleThemeChange(k)}
-                    className={`relative p-3 rounded-2xl border transition-all text-left flex flex-col justify-between h-22 cursor-pointer shadow-2xs ${
-                      isActive 
-                        ? 'ring-2 bg-slate-50 dark:bg-slate-800 border-transparent shadow-xs' 
-                        : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-white dark:bg-slate-900'
-                    }`}
-                    style={isActive ? { ringColor: item.primary } : {}}
-                  >
-                    <div 
-                      className="w-6 h-6 rounded-full flex items-center justify-center text-white text-xs shadow-xs"
-                      style={{ backgroundColor: item.primary }}
-                    >
-                      {isActive && <Check className="w-3.5 h-3.5 stroke-[3]" />}
-                    </div>
-                    <div>
-                      <span className="text-xs font-bold text-slate-800 dark:text-slate-100 block">
-                        {item.name}
+          <div className="px-3.5 pb-4 sm:px-5 sm:pb-5 border-t border-slate-100 dark:border-slate-800 pt-3.5 space-y-4 animate-fade-in">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <span className="text-sm font-medium">显示模式</span>
+              <div role="radiogroup" aria-label="显示模式"
+                className="grid grid-cols-[1.25fr_1fr_1fr] gap-1 p-1 rounded-xl bg-[#f7f6f2] dark:bg-slate-800 sm:min-w-72">
+                {([
+                  { key: 'system', label: '跟随系统', Icon: Laptop },
+                  { key: 'light', label: '浅色', Icon: Sun },
+                  { key: 'dark', label: '深色', Icon: Moon },
+                ] as const).map(({ key, label, Icon }) => (
+                  <label key={key} className="relative cursor-pointer">
+                    <input type="radio" name="appearance" checked={appearance === key}
+                      onChange={() => onAppearanceChange(key)} className="peer sr-only" />
+                    <span className="flex min-h-9 items-center justify-center gap-1.5 rounded-lg text-xs font-medium whitespace-nowrap text-slate-600 dark:text-slate-300 peer-checked:bg-white dark:peer-checked:bg-slate-700 peer-checked:text-blue-700 dark:peer-checked:text-blue-200 peer-checked:shadow-sm peer-focus-visible:ring-2 ring-blue-500">
+                      <Icon className="size-3.5" />{label}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-medium">主题颜色</span>
+                <span aria-live="polite" className="text-xs text-slate-600 dark:text-slate-300">{currentTheme.name}</span>
+              </div>
+              <div role="radiogroup" aria-label="主题颜色选择" className="grid grid-cols-7 gap-0.5 sm:gap-2">
+                {Object.values(THEME_PALETTES).map(item => (
+                  <label key={item.key} title={item.name} className="relative flex flex-col items-center justify-center gap-2 min-h-11 sm:py-2 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer">
+                    <input type="radio" name="accent" aria-label={item.name} checked={themeKey === item.key}
+                      onChange={() => handleThemeChange(item.key)} className="peer sr-only" />
+                    <span style={{ backgroundColor: item.primary, outlineColor: item.primary }}
+                      className="size-6 min-[360px]:size-7 sm:size-9 rounded-full inline-flex items-center justify-center peer-checked:outline-2 outline-offset-2 peer-focus-visible:ring-2 ring-slate-400 ring-offset-4 dark:ring-offset-slate-900 border border-black/5 dark:border-white/25">
+                      {themeKey === item.key && <Check className="size-4 text-white" strokeWidth={2.5} />}
+                    </span>
+                    <span className="hidden sm:inline text-xs text-slate-600 dark:text-slate-300 peer-checked:text-blue-700 dark:peer-checked:text-blue-200 peer-checked:font-bold">{item.name}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-[#f7f6f2] dark:bg-slate-950 p-2.5 sm:p-4">
+              {/* Instant Live Real Mistake Sample Sheet */}
+              <div className="flex flex-col space-y-2">
+                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">
+                    效果预览
+                  </span>
+                  <span className="flex gap-1" aria-hidden="true">
+                    {['100', '300', '600', '800'].map(shade => (
+                      <span key={shade} className="w-5 h-2.5 rounded-sm" style={{backgroundColor: activeShades[shade]}} />
+                    ))}
+                  </span>
+                </div>
+
+                <div
+                  style={{ borderLeftColor: currentTheme.primary }}
+                  className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 border-l-[3px] p-3 space-y-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                      <span
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-medium border dark:!text-blue-200"
+                        style={{
+                          backgroundColor: `${currentTheme.primary}12`,
+                          borderColor: `${currentTheme.primary}30`,
+                          color: currentTheme.primary,
+                        }}
+                      >
+                        <span
+                          className="w-1.5 h-1.5 rounded-xs shrink-0"
+                          style={{ backgroundColor: currentTheme.primary }}
+                        />
+                        <span className="truncate max-w-[110px]">{sampleFolderName}</span>
                       </span>
-                      <span className="text-[10px] text-slate-400 font-mono">
-                        {item.primary}
+
+                      <span
+                        className="inline-flex items-center gap-1 font-semibold dark:!text-blue-300"
+                        style={{ color: currentTheme.primary }}
+                      >
+                        <CalendarCheck className="w-3 h-3 shrink-0" strokeWidth={2} />
+                        <span>今日待复盘</span>
                       </span>
                     </div>
-                  </button>
-                );
-              })}
+
+                  </div>
+
+                  <div>
+                    <div className="text-xs font-bold text-slate-900 dark:text-slate-100 line-clamp-1">
+                      {sampleQuestionTitle}
+                    </div>
+                    <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400 line-clamp-2 break-all leading-relaxed">
+                      {sampleQuestionStem}
+                    </p>
+                  </div>
+
+                  <div className="pt-2 border-t border-dashed border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                        复盘进度 3/5
+                      </span>
+                      <div className="hidden min-[390px]:block w-14 h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                        <div
+                          className="h-full w-3/5 rounded-full transition-colors"
+                          style={{ backgroundColor: activeShades['500'] || currentTheme.primary }}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 text-[10px] font-semibold">
+                      <span
+                        className="px-2 py-0.5 rounded border dark:!text-blue-200"
+                        style={{
+                          backgroundColor: `${currentTheme.primary}12`,
+                          borderColor: `${currentTheme.primary}32`,
+                          color: currentTheme.primary,
+                        }}
+                      >
+                        基本掌握
+                      </span>
+                      <span
+                        className="px-2 py-0.5 rounded text-white"
+                        style={{ backgroundColor: currentTheme.primary }}
+                      >
+                        开始复盘
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         )}
@@ -813,9 +921,7 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
                 <input
                   ref={nativeFolderInputRef}
                   type="file"
-                  // @ts-ignore
-                  webkitdirectory="true"
-                  directory="true"
+                  {...{ webkitdirectory: 'true', directory: 'true' }}
                   className="hidden"
                   onChange={(e) => {
                     const files = e.target.files;
